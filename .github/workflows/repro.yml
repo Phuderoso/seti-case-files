@@ -93,6 +93,8 @@ jobs:
           python -m pip install --disable-pip-version-check -r requirements.lock
       - name: Patch de 1 linha do turbo-seti 2.3.2 REGISTRADO pela SETI (Adendo 1b; so a mensagem de log, nenhum calculo)
         env:
+          # Evita que o matplotlib (importado pelo turbo_seti) tente abrir um backend grafico no runner.
+          MPLBACKEND: Agg
           # Diff verbatim do patch registrado pela SETI (original -> find_doppler.py do venv de referencia dela).
           # Vai por variavel de ambiente para que a indentacao do YAML nao mexa nos espacos das linhas de contexto do diff.
           TURBOSETI_REGISTERED_DIFF: |
@@ -109,7 +111,11 @@ jobs:
              
         run: |
           set -euo pipefail
-          f=$(python -c "import turbo_seti.find_doppler.find_doppler as m; print(m.__file__)")
+          # Robusto a avisos: stderr descartado, e so a ultima linha do stdout e o caminho (run 48481895216 falhou porque
+          # o matplotlib escreveu avisos que entraram em $f).
+          f=$(python -c "import turbo_seti.find_doppler.find_doppler as m; print(m.__file__)" 2>/dev/null | tail -n 1)
+          if [ -z "$f" ] || [ ! -f "$f" ]; then echo "caminho do find_doppler.py do turbo_seti nao e um arquivo existente: '$f'"; exit 1; fi
+          echo "turbo_seti find_doppler.py: $f"
           # shas registrados pela SETI em /workspace/seti/data/turboseti_patch.txt: 1a linha = ORIGINAL do wheel, 2a = com o patch registrado
           orig=5589bfa96ea2294ffa6abdf0b72780af4fd8580dd2a9eda81ffe76dd1bc6a0ea
           patched=6af918f33c0cbd9a1e9f4a55fa565e1fe306139855fb237bf25bcc744a5f2c07
