@@ -68,14 +68,14 @@ jobs:
           test -z "$(git status --porcelain)" || { git status --short; git diff --stat; exit 1; }
 
   tests:
-    name: testes (37 / 6 / 8 / 34)
+    name: testes (54 / 6 / 8 / 34)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      # Minimos esperados (conferidos localmente em 2026-12-10, commit 11 08f52432: 37 / 6 / 8 / 34 = 85, sem pulados; as tres primeiras
-      # suites ja valiam 37 / 6 / 8 no commit 5 92d24752 e a quarta, test_cse_realdata_adapter, entrou no commit 8 com 13, foi a 21 no commit 9, a 29 no commit 10 e a 34 no commit 11). Se um commit futuro
+      # Minimos esperados (conferidos localmente em 2026-12-10, commit 12 4d1bbb8a: 54 / 6 / 8 / 34 = 102, sem pulados; as tres primeiras
+      # suites ja valiam 37 / 6 / 8 no commit 5 92d24752 (a primeira foi a 54 no commit 12) e a quarta, test_cse_realdata_adapter, entrou no commit 8 com 13, foi a 21 no commit 9, a 29 no commit 10 e a 34 no commit 11). Se um commit futuro
       # ACRESCENTAR testes, nada quebra; se testes sumirem ou forem pulados em silencio, o job falha.
-      MIN_BLC1_FETCH: "37"
+      MIN_BLC1_FETCH: "54"
       MIN_CSE: "6"
       MIN_INTERMOD: "8"
       MIN_CSE_REALDATA: "34"
