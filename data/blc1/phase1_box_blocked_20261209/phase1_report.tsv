@@ -1,0 +1,3 @@
+# fase 1 (HEAD + 206 + cabecalho) gerada em 2026-12-10T06:08:00.696808+00:00; nenhum byte espectral lido; parada: HEAD 500 em blc03_ProxCen_S_2019-04-29T13:02:35.000
+role	stem	status	head_status	content_length	cl_ok	accept_ranges	range206	hdr_len	nchans	nbits	nifs	tsamp	fch1	foff	tstart	center_MHz	hdr_errors	windows(ch_c,lo,first_offset,stride,length)	n_int
+cadenceA	blc03_ProxCen_S_2019-04-29T13:02:35.000	PARAR	500																107

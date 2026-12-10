@@ -1,0 +1,18 @@
+{
+ "utc": "2026-12-10T06:13:55.417234+00:00",
+ "stop": [],
+ "notes": [],
+ "raw_sha256": {
+  "mac/blc03": "244d465403ab3b54c27110fe8db6098a05d1f5902fb4697cb27634376859fc42",
+  "mac/blc01": "e42c16f0a2b393315dc84d616f9b604fb10c3f2a6bb63df39e761509ca143222",
+  "mac/blc02": "8f5232647a2056218c76488ce3f6b8e895d939bdc8df78b9c387142d50078838",
+  "box/blc03": "244d465403ab3b54c27110fe8db6098a05d1f5902fb4697cb27634376859fc42",
+  "box/blc01": "e42c16f0a2b393315dc84d616f9b604fb10c3f2a6bb63df39e761509ca143222",
+  "box/blc02": "8f5232647a2056218c76488ce3f6b8e895d939bdc8df78b9c387142d50078838"
+ },
+ "raw_sha_not_in_notes": [],
+ "sources": {
+  "mac": "data/blc1/md5_9e/mac",
+  "box": "data/blc1/md5_9e/box"
+ }
+}

@@ -1,0 +1,3 @@
+opcoes do operador: phase=md5 only=todos limit_files=sem limite route_label=''
+md5 (9e): {'aceito_3_fontes': 20, 'aceito_2_fontes_sem_md5_api_commit2': 53, 'aceito_2_fontes': 6, 'incluido_apos_consulta_9e4': 6}
+  tabela: runs/blc1/md5_reconcile.tsv

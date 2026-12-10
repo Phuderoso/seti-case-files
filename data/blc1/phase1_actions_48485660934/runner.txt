@@ -1,0 +1,16 @@
+runner: ubuntu26 20261129.15.1
+Linux runnervm5g69j 7.0.0-1020-azure #21-Ubuntu SMP PREEMPT Tue Oct 27 22:34:38 UTC 2026 x86_64 GNU/Linux
+Python 3.13.18
+workflow_sha (arquivo do workflow): 5e1422b97ead95e3ab754bb2c3dbb00a01a1b050
+ref disparado: refs/heads/main  sha disparado: 5e1422b97ead95e3ab754bb2c3dbb00a01a1b050
+run: 48485660934 tentativa 1
+commit lido (checkout fixado): aff70be747427d6d45ac6696a2b034b183236ac5
+tree: 6040f3ebe4226aae41e82693113b128058ea0a09
+da65decc85d203d40ad52bdafa452bda0951213910f67c778bebea3ad0665a6e  src/blc1_fetch.py
+d5061c7c521c434f5564b76d276864b7c0a09cea6a6214a352c1707a3ef4afdc  data/blc1/header_reference.tsv
+45a88909f36717fa7e442d17220d02e25868921642f666b647f1100674780596  data/blc1/blc1_fetch_plan.tsv
+40d316565af59945480599b0a8eaf90d76ae77dfa00f9ce5d1cddb1e2096aea7  PREREG.md
+2dc59fe3d03bfe302ef6d0f03e0858135e7a9a73d97f574a612853362d9bf618  NOTES.md
+inicio_utc=2026-12-10T06:13:55Z
+fim_utc=2026-12-10T06:14:05Z
+/dev/root       145G   58G   87G  40% /
