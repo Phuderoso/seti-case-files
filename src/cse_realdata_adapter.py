@@ -1,0 +1,401 @@
+#!/usr/bin/env python3
+"""cse_realdata_adapter.py - adaptador do CSE (Adendo 9d.1 / 9b.2 / 9e.10) para os DADOS REAIS das fatias de BLC1 (commit 8).
+
+O que e: a MESMA medida do src/cse_offcompleteness.py (sha aba788da..., que so le ruido sintetico e nao foi alterado), agora sobre as
+fatias reais de 65 536 canais (janela W1) de ON1, ON2 e ON3 de cadence A, gravadas por `src/blc1_fetch.py --phase phase2`
+(<rawdir>/<stem>/W1/int_NNNN.bin, 262 144 B por integracao; log de integridade <logdir>/raw_buffers_blc1_<stem>.sha256).
+E uma MEDIDA DE COMPLETUDE (injecao + recuperacao). Nao procura BLC1, nao classifica nenhum sinal real e nunca rotula nada como deteccao.
+
+Clausulas do pre-registro -> codigo (os numeros vem do modulo C = cse_offcompleteness, nunca reescritos aqui):
+  9d.1  15 casos = ON1..ON3 de cadence A x 5 fatias (0-17, 18-35, 36-53, 54-71, 72-89); a de 90-106 nao e lida  -> plan_cases(), C.SLICES, C.N_CASES
+  9d.1  amplitude por integracao A = 10,2*sigma/sqrt(107), a mesma em cada fatia de 18 (S/N esperado 4,18)    -> inject_case() (C.SNR_PANEL, C.N_PANEL)
+  9e.10(c) sigma = Frame.noise_std do setigen da propria fatia                                                     -> inject_case()
+  9e.10(b) perfil retangular de 1 canal (|foff|), constante no tempo                                              -> inject_case() (igual a C.make_case)
+  9d.1 + 9e.10(d) canal-indice 48 000 de ARMAZENAMENTO da janela; sinal de foff = o do cabecalho (fase 1)          -> inject_case() (C.CHAN_IDX)
+  9e.10(e) trilha comeca no canal 48 000 na 1a integracao de cada fatia (caso independente)                        -> inject_case()
+  9d.1  deriva = media dos paineis 1-3 lida de data/blc1/blc1_published.tsv (sha do item 10 do Adendo 9)         -> C.read_drift(), check_published()
+  9d.1  seed 20261209+24                                                                                         -> C.SEED_CSE (registrada; o caminho real nao consome numeros aleatorios)
+  Ad.9 item 4: turboSETI 2.3.2 (patch do Adendo 1b), n_coarse_chan=1, min_drift 1e-5, max_drift 3, snr 5        -> C.TURBO, C.run_turbo(), check_versions()
+  9e.10(f)(g) todos os hits do .dat; frequencia = Uncorrected_Frequency vs canal 48 000 no inicio da fatia        -> C.read_hits(), C.evaluate()
+  9d.1  recuperada = SNR >= 5, <= 100 Hz, |d - d_inj| <= 0,01263 Hz/s                                             -> C.evaluate()
+  9d.1/9b.2 completude = recuperadas/15; < 50% => ausencia de BLC1 nos OFF "nao informativa", teto "(parcial)"   -> classify() (C.COMPLETENESS_MIN)
+  9b.2  taxa de falsos alarmes com os MESMOS 400 offsets de fase do 6.C1-b (m*80,1 Hz, seed +31)                  -> load_null_offsets(), false_alarms()
+        (o 6.C1-b ainda nao materializou os offsets: o arquivo e ARGUMENTO OBRIGATORIO sem padrao, com sha no NOTES)
+  9b.3/9d.3/9e integridade: cabecalho da fase 1 x header_reference.tsv (compare_header), fch1/foff iguais na
+        sessao, Content-Length = tamanho do plano = tamanho do md5_reconcile, e cada int_NNNN.bin com tamanho
+        e sha256 iguais ao log da fase 2 (lido 2x la)                                                            -> validate_inputs()
+  9e.10 o script so roda com o proprio sha (e os das entradas) registrados no NOTES.md, e atras do portao AUDITADO -> check_gate()
+
+Saidas (deterministicas; sem horario, sem caminho absoluto): <outdir>/cse_real_results.json, <outdir>/cse_real_cases.tsv e
+<outdir>/cse_real_outputs.sha256. As opcoes do operador vao, com horario UTC, para <outdir>/cse_real_operator_options.log (so acrescimo).
+Os .fil com injecao (derivados de dado bruto) ficam numa pasta de trabalho apagada no fim (9b.4: dado bruto nao e redistribuido).
+--dry-run valida tudo e nao escreve nada. Nenhuma conexao de rede: o script bloqueia o modulo socket enquanto roda.
+Qualquer falha de validacao => PARAR (exit 3).
+"""
+import argparse, contextlib, csv, datetime, hashlib, json, os, re, shutil, socket, sys, tempfile
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+sys.path.insert(0, HERE)
+import cse_offcompleteness as C                                                    # noqa: E402  (funcoes e constantes do CSE, sem mudanca)
+from blc1_fetch import (Parar, build_sigproc, compare_header, audit_gate, read_notes, read_tsv,   # noqa: E402
+                        stem_of, parse_windows, sha256_file)
+
+SCRIPT = 'src/cse_realdata_adapter.py'
+WIN_TAG = 'W1'                                   # janela principal de 65 536 canais centrada em 982,0026 MHz (Adendo 9 item 3)
+NWIN = C.NCH                                     # 65 536
+BYTES_PER_INT = NWIN * 4                         # 262 144 B (nbits 32, nifs 1)
+CADENCE_ROLE = 'cadenceA'
+PHASE1_DEFAULT = os.path.join('data', 'blc1', 'phase1_actions_48485660934', 'runs', 'blc1', 'phase1_report.tsv')
+MD5REC_DEFAULT = os.path.join('data', 'blc1', 'phase1_actions_48485660934', 'runs', 'blc1', 'md5_reconcile.tsv')
+PUBLISHED_SHA256 = '295e0e7e72897e60e3a1f0e44f333cd022c83eeb93708aba6f3c22c142a48ff2'          # Adendo 9 item 10
+VERSIONS = {'setigen': '2.7.0', 'turbo-seti': '2.3.2', 'blimpy': '2.1.4'}                          # 9e.10, Adendo 9 item 4
+# find_doppler.py do turbo-seti 2.3.2 com o patch de 1 linha do Adendo 1b (NOTES, commit 6 (e); repro.yml): unico aceito
+FIND_DOPPLER_SHA256 = {'6af918f33c0cbd9a1e9f4a55fa565e1fe306139855fb237bf25bcc744a5f2c07'}
+NULL_UNIT_HZ = 80.1                              # 6.C1-b / 9b.2: offsets = m * 80,1 Hz inteiros
+NULL_MIN_HZ, NULL_MAX_HZ = 2000.0, 80000.0       # excluidos +-2 kHz da trilha; dentro de +-80 kHz
+NULL_N = 400
+NULL_SEED = C.SEED_MASTER + 31                   # 20261240, declarado no cabecalho do arquivo de offsets
+REGISTERED = ('src/cse_realdata_adapter.py', 'src/cse_offcompleteness.py', 'src/blc1_fetch.py',
+              'data/blc1/blc1_fetch_plan.tsv', 'data/blc1/header_reference.tsv')
+OUT_JSON, OUT_TSV, OUT_SHA, OUT_LOG = 'cse_real_results.json', 'cse_real_cases.tsv', 'cse_real_outputs.sha256', 'cse_real_operator_options.log'
+WORDING = 'medida de completude do CSE (injecao sintetica sobre dado real); nao e busca de sinal e nao e deteccao'
+
+
+# ---------------------------------------------------------------- rede proibida
+class RedeProibida(RuntimeError):
+    pass
+
+
+@contextlib.contextmanager
+def sem_rede():
+    """bloqueia conexoes e resolucao de nomes enquanto o adaptador roda (inclui turboSETI/setigen/blimpy chamados por ele)."""
+    def nega(*a, **k):
+        raise RedeProibida('cse_realdata_adapter: acesso a rede proibido')
+    saved = (socket.socket.connect, socket.socket.connect_ex, socket.create_connection, socket.getaddrinfo)
+    socket.socket.connect = nega; socket.socket.connect_ex = nega; socket.create_connection = nega; socket.getaddrinfo = nega
+    try:
+        yield
+    finally:
+        socket.socket.connect, socket.socket.connect_ex, socket.create_connection, socket.getaddrinfo = saved
+
+
+# ---------------------------------------------------------------- portoes e versoes
+def check_gate(root, extra_paths):
+    """9e.10 + 9d.7: AUDITADO de Kryptos e Voynich com o sha do PREREG.md atual; sha256 do adaptador, do CSE sintetico, do blc1_fetch,
+    do plano, da header_reference e de cada entrada registrados no NOTES.md ANTES. Devolve {caminho_relativo: sha256}."""
+    ok, why = audit_gate(root)
+    if not ok: raise Parar('portao de auditoria fechado: ' + why)
+    notes = read_notes(root); shas = {}; falta = []
+    me = os.path.abspath(__file__)
+    for rel in REGISTERED + tuple(extra_paths):
+        p = me if rel == SCRIPT else os.path.join(root, rel)
+        if not os.path.exists(p): falta.append(rel + ' (inexistente)'); continue
+        s = sha256_file(p); shas[rel] = s
+        if s not in notes: falta.append(rel + ' (sha256 nao registrado em NOTES.md)')
+    if falta: raise Parar('registro previo ausente: ' + '; '.join(falta))
+    return shas
+
+
+def check_versions():
+    from importlib import metadata
+    got = {}
+    for pkg, want in VERSIONS.items():
+        try: v = metadata.version(pkg)
+        except metadata.PackageNotFoundError: v = None
+        got[pkg] = v
+        if v != want: raise Parar('%s %s != registrado %s' % (pkg, v, want))
+    import turbo_seti.find_doppler.find_doppler as fd
+    s = sha256_file(fd.__file__)
+    if s not in FIND_DOPPLER_SHA256:
+        raise Parar('find_doppler.py do turbo-seti com sha256 %s... diferente do patch registrado (Adendo 1b)' % s[:12])
+    got['find_doppler.py_sha256'] = s
+    return got
+
+
+def check_published(path):
+    s = sha256_file(path)
+    if s != PUBLISHED_SHA256: raise Parar('blc1_published.tsv com sha256 %s... != registrado no Adendo 9 item 10' % s[:12])
+    return s
+
+
+def load_null_offsets(path):
+    """9b.2: os MESMOS 400 offsets de fase do 6.C1-b. Formato: linhas '# ...' (uma delas 'seed=20261240') + coluna offset_Hz.
+    Valida: 400, sem repeticao, m*80,1 Hz inteiros, 2 kHz <= |off| <= 80 kHz. Nao sorteia nada."""
+    with open(path, encoding='utf-8') as f:
+        lines = f.read().splitlines()
+    if not any(re.search(r'\bseed\s*=\s*%d\b' % NULL_SEED, l) for l in lines if l.startswith('#')):
+        raise Parar('arquivo de offsets nulos sem a declaracao "seed=%d" (6.C1-b, seed 20261209+31)' % NULL_SEED)
+    rows = read_tsv(path)
+    try: offs = [float(r['offset_Hz']) for r in rows]
+    except (KeyError, TypeError, ValueError): raise Parar('arquivo de offsets nulos sem coluna offset_Hz numerica')
+    if len(offs) != NULL_N: raise Parar('offsets nulos: %d != 400' % len(offs))
+    ms = []
+    for o in offs:
+        m = o / NULL_UNIT_HZ
+        if abs(m - round(m)) > 1e-6: raise Parar('offset %r Hz nao e multiplo inteiro de 80,1 Hz' % o)
+        if not (NULL_MIN_HZ <= abs(o) <= NULL_MAX_HZ): raise Parar('offset %r Hz fora de 2-80 kHz' % o)
+        ms.append(int(round(m)))
+    if len(set(ms)) != len(ms): raise Parar('offsets nulos repetidos')
+    return [m * NULL_UNIT_HZ for m in ms]
+
+
+# ---------------------------------------------------------------- entradas reais
+def plan_cases(plan):
+    """os 3 ON de cadence A, em ordem de horario (ON1, ON2, ON3), e os 15 casos (on, fatia, i0, i1)."""
+    ons = sorted([r for r in plan if r['role'] == CADENCE_ROLE and r['on_off'] == 'ON'], key=lambda r: r['utc_start'])
+    if len(ons) != C.N_ON: raise Parar('plano com %d ON em cadence A (esperado 3)' % len(ons))
+    cases = [(on + 1, k + 1, i0, i1) for on in range(C.N_ON) for k, (i0, i1) in enumerate(C.SLICES)]
+    assert len(cases) == C.N_CASES
+    return ons, cases
+
+
+def _f(x):
+    return float(x)
+
+
+def validate_inputs(root, rawdir, logdir, phase1_path, md5rec_path):
+    """9b.3/9d.3/9e: confere cabecalhos (fase 1) x referencia x plano x md5_reconcile, e cada fatia real x log da fase 2.
+    Devolve (ons_info, cases). ons_info[on] = dict(stem, hdr, fch1_win, foff, tstart, ints{i: path}, log_sha256)."""
+    plan = read_tsv(os.path.join(root, 'data', 'blc1', 'blc1_fetch_plan.tsv'))
+    ref = {(r['band'], r['utc_start']): r for r in read_tsv(os.path.join(root, 'data', 'blc1', 'header_reference.tsv'))}
+    with open(phase1_path, encoding='utf-8') as f:
+        txt = f.read().splitlines()
+    if not txt or 'parada: nao' not in txt[0]: raise Parar('fase 1 terminou com PARAR ou relatorio ilegivel')
+    p1 = {r['stem']: r for r in read_tsv(phase1_path)}
+    rec = {r['stem']: r for r in read_tsv(md5rec_path)}
+    ons, cases = plan_cases(plan)
+    info = {}; sess = None
+    for n, r in enumerate(ons, 1):
+        stem = stem_of(r); row = p1.get(stem); rr = rec.get(stem); rf = ref.get((r['band'], r['utc_start']))
+        if row is None: raise Parar('%s fora do relatorio da fase 1' % stem)
+        if rr is None: raise Parar('%s fora do md5_reconcile' % stem)
+        if rf is None: raise Parar('%s fora da header_reference.tsv' % stem)
+        if row['status'] != 'ok' or row['hdr_errors']: raise Parar('%s: fase 1 status %r, erros %r' % (stem, row['status'], row['hdr_errors']))
+        if rr['status'] not in ('aceito_3_fontes', 'aceito_2_fontes'): raise Parar('%s: md5_reconcile status %r' % (stem, rr['status']))
+        size = int(r['expected_size'])
+        if not (int(row['content_length']) == size == int(rr['size_mac']) == int(rr['size_box']) == int(rf['size_bytes'])):
+            raise Parar('%s: Content-Length/tamanhos divergem (9b.3a)' % stem)
+        if int(row['n_int']) != int(r['n_int']) or int(r['n_int']) < C.SLICES[-1][1] + 1:
+            raise Parar('%s: n_int %s/%s insuficiente para as 5 fatias' % (stem, row['n_int'], r['n_int']))
+        try:
+            hdr = dict(nchans=int(row['nchans']), nbits=int(row['nbits']), nifs=int(row['nifs']), tsamp=_f(row['tsamp']),
+                       fch1=_f(row['fch1']), foff=_f(row['foff']), tstart=_f(row['tstart']))
+            hlen = int(row['hdr_len'])
+        except (KeyError, ValueError) as ex:
+            raise Parar('%s: campo de cabecalho ilegivel na fase 1 (%s)' % (stem, ex))
+        err = compare_header(hdr, hlen, rf, r['hdr_len_expected'])                     # 9d.3, mesmas tolerancias do blc1_fetch
+        if hdr['nbits'] != 32 or hdr['nifs'] != 1: err.append('nbits/nifs %d/%d (esperado 32/1)' % (hdr['nbits'], hdr['nifs']))
+        if err: raise Parar('%s: cabecalho diverge (9d.3): %s' % (stem, '; '.join(err)))
+        if sess is None: sess = (hdr['fch1'], hdr['foff'])
+        elif abs(sess[0] - hdr['fch1']) > 1e-9 or sess[1] != hdr['foff']: raise Parar('%s: fch1/foff difere dos outros ON da sessao (9d.3)' % stem)
+        fc = [w for w in parse_windows(r['windows']) if w[0] == WIN_TAG]
+        if len(fc) != 1 or fc[0][2] != NWIN: raise Parar('%s: janela %s de %d canais ausente no plano' % (stem, WIN_TAG, NWIN))
+        wins = dict(x.split(':', 1) for x in row['windows(ch_c,lo,first_offset,stride,length)'].split())
+        if wins.get(WIN_TAG) in (None, 'indeterminado_borda'):
+            raise Parar('%s: janela %s em borda/ausente: CSE "indeterminado" (9d.6)' % (stem, WIN_TAG))
+        ch_c, lo, first, stride, length = [int(x) for x in wins[WIN_TAG].split(',')]
+        exp_cc = int(round((fc[0][1] - hdr['fch1']) / hdr['foff']))
+        if (ch_c, lo, first, stride, length) != (exp_cc, exp_cc - NWIN // 2, hlen + (exp_cc - NWIN // 2) * 4, hdr['nchans'] * 4, BYTES_PER_INT):
+            raise Parar('%s: offsets da janela %s na fase 1 nao batem com o cabecalho' % (stem, WIN_TAG))
+        logp = os.path.join(logdir, 'raw_buffers_blc1_%s.sha256' % stem)
+        if not os.path.exists(logp): raise Parar('%s: log de integridade da fase 2 ausente' % stem)
+        logged = {}
+        with open(logp, encoding='utf-8') as lf:
+            for l in lf:
+                t = l.split()
+                if len(t) >= 4 and t[1].startswith('%s/%s/int_' % (stem, WIN_TAG)):
+                    logged[t[1]] = (t[0], t[2], t[3])
+        ints = {}
+        for i in range(C.SLICES[0][0], C.SLICES[-1][1] + 1):                           # 0..89; 90..106 nao sao lidas (Adendo 9 item 4)
+            rel = '%s/%s/int_%04d.bin' % (stem, WIN_TAG, i)
+            if rel not in logged: raise Parar('%s ausente do log da fase 2' % rel)
+            sha, off, ln = logged[rel]
+            if off != 'offset=%d' % (first + i * stride) or ln != 'length=%d' % BYTES_PER_INT: raise Parar('%s: offset/length do log divergem' % rel)
+            p = os.path.join(rawdir, rel)
+            if not os.path.exists(p): raise Parar('%s ausente em --rawdir' % rel)
+            if os.path.getsize(p) != BYTES_PER_INT: raise Parar('%s com %d B (esperado %d)' % (rel, os.path.getsize(p), BYTES_PER_INT))
+            if sha256_file(p) != sha: raise Parar('%s: sha256 diverge do log da fase 2' % rel)
+            ints[i] = p
+        info[n] = dict(stem=stem, hdr=hdr, lo=lo, fch1_win=hdr['fch1'] + hdr['foff'] * lo, foff=hdr['foff'], ints=ints,
+                       log_sha256=sha256_file(logp), utc_start=r['utc_start'])
+    return info, cases
+
+
+# ---------------------------------------------------------------- injecao / avaliacao
+def slice_header(on, i0):
+    """cabecalho SIGPROC da sub-banda: fch1/foff/tsamp/tstart da fase 1 (janela W1); demais campos iguais aos do CSE sintetico."""
+    h = on['hdr']
+    return build_sigproc(dict(telescope_id=4, machine_id=0, data_type=1, fch1=on['fch1_win'], foff=on['foff'], nchans=NWIN, nbits=32,
+                              tstart=h['tstart'] + i0 * h['tsamp'] / 86400.0, tsamp=h['tsamp'], nifs=1, source_name=on['stem'],
+                              src_raj=0.0, src_dej=0.0))
+
+
+def inject_case(path, on, i0, i1, drift):
+    """grava a fatia real (integracoes i0..i1) como .fil e injeta o sinal do 9d.1 como C.make_case, sem gerar ruido."""
+    import setigen as stg
+    from astropy import units as u
+    real = np.stack([np.fromfile(on['ints'][i], dtype='<f4') for i in range(i0, i1 + 1)])
+    if real.shape != (C.N_SLICE, NWIN): raise Parar('fatia com forma %r' % (real.shape,))
+    hb = slice_header(on, i0)
+    with open(path, 'wb') as f:
+        f.write(hb); real.tofile(f)
+    fr = stg.Frame(waterfall=path)
+    sigma = float(fr.noise_std)                                                      # 9e.10 (c)
+    amp = C.SNR_PANEL * sigma / np.sqrt(C.N_PANEL)                                    # 9d.1
+    f_inj = (on['fch1_win'] + on['foff'] * C.CHAN_IDX) * u.MHz                        # 9d.1 / 9e.10 (d): indice de armazenamento
+    fr.add_signal(stg.constant_path(f_start=f_inj, drift_rate=drift * u.Hz / u.s),
+                  stg.constant_t_profile(level=amp), stg.box_f_profile(width=C.DF_HZ * u.Hz), stg.constant_bp_profile(level=1))
+    d = np.asarray(fr.data).reshape(C.N_SLICE, NWIN)
+    if not fr.ascending:
+        d = d[:, ::-1]
+    with open(path, 'wb') as f:
+        f.write(hb); d.astype('<f4').tofile(f)
+    injected = d.astype('f8') - real.astype('f8')
+    rows = [np.where(injected[i] > 0.05 * amp)[0] for i in (0, C.N_SLICE - 1)]
+    return dict(fch1_win_MHz=on['fch1_win'], foff_MHz=on['foff'], sigma_setigen=sigma, amplitude_per_integration=float(amp),
+                expected_slice_snr=C.SNR_PANEL * np.sqrt(C.N_SLICE / C.N_PANEL), f_inj_start_MHz=float(f_inj.value),
+                injected_channels_first_row=[int(x) for x in rows[0]], injected_channels_last_row=[int(x) for x in rows[1]])
+
+
+def window_range_MHz(on):
+    a = on['fch1_win']; b = on['fch1_win'] + on['foff'] * (NWIN - 1)
+    return min(a, b), max(a, b)
+
+
+def false_alarms(hits, f_inj, drift, offsets, rng_MHz):
+    """9b.2: o criterio de recuperacao aplicado em f_inj + offset (400 offsets do 6.C1-b). Offset cuja posicao (+-100 Hz) sai da janela
+    = 'indeterminado' (leitura do 9d.6) e fica fora do denominador."""
+    lo, hi = rng_MHz; n_ok = n_fa = n_out = 0
+    for o in offsets:
+        f = f_inj + o * 1e-6
+        if f - C.FREQ_TOL_HZ * 1e-6 < lo or f + C.FREQ_TOL_HZ * 1e-6 > hi: n_out += 1; continue
+        n_ok += 1; n_fa += int(C.evaluate(hits, f, drift)[0])
+    return dict(null_evaluable=n_ok, null_matches=n_fa, null_out_of_window_indeterminado=n_out)
+
+
+def classify(nrec, n=C.N_CASES):
+    comp = nrec / n
+    if comp < C.COMPLETENESS_MIN:
+        return comp, 'nao_informativa', ('completude < 50%: ausencia de BLC1 nos OFF = "nao informativa"; qualificador "(parcial)" '
+                                          'anexado ao veredito (9b.2, 9d.8)')
+    return comp, 'informativa', 'completude >= 50%: o CSE nao torna a ausencia nos OFF nao informativa (9b.2)'
+
+
+# ---------------------------------------------------------------- principal
+def _log_options(outdir, a, mode):
+    os.makedirs(outdir, exist_ok=True)
+    line = '%s  %s  modo=%s  rawdir=%s  logdir=%s  phase1=%s  md5_reconcile=%s  null_offsets=%s  keep_injected=%s' % (
+        datetime.datetime.now(datetime.timezone.utc).isoformat(), SCRIPT, mode, a.rawdir, a.logdir, a.phase1_report, a.md5_reconcile,
+        a.null_offsets, a.keep_injected)
+    with open(os.path.join(outdir, OUT_LOG), 'a', encoding='utf-8') as f:
+        f.write(line + '\n')
+    print('opcoes do operador:', line)
+
+
+def run(a):
+    root = os.path.abspath(a.root)
+    rel = lambda p: os.path.relpath(os.path.abspath(p), root)
+    phase1 = a.phase1_report if os.path.isabs(a.phase1_report) else os.path.join(root, a.phase1_report)
+    md5rec = a.md5_reconcile if os.path.isabs(a.md5_reconcile) else os.path.join(root, a.md5_reconcile)
+    nulls = a.null_offsets if os.path.isabs(a.null_offsets) else os.path.join(root, a.null_offsets)
+    pub = os.path.join(root, 'data', 'blc1', 'blc1_published.tsv')
+    for p in (phase1, md5rec, nulls):
+        if not os.path.abspath(p).startswith(root + os.sep): raise Parar('entrada registrada tem de estar dentro do repositorio: %s' % p)
+    shas = check_gate(root, (rel(phase1), rel(md5rec), rel(nulls)))
+    shas['data/blc1/blc1_published.tsv'] = check_published(pub)
+    versions = check_versions()
+    offsets = load_null_offsets(nulls)
+    drift, vals = C.read_drift(pub)
+    info, cases = validate_inputs(root, a.rawdir, a.logdir, phase1, md5rec)
+    print('entradas validas: 3 ON (%s), 15 casos, 400 offsets nulos; deriva injetada %.7f Hz/s (media dos paineis 1-3)' % (
+        ', '.join(info[k]['stem'] for k in (1, 2, 3)), drift))
+    if a.dry_run:
+        for on, k, i0, i1 in cases:
+            o = info[on]
+            print('  [dry-run] caso ON%d fatia %d (%d-%d): f_inj %.9f MHz (canal 48000 da janela W1, foff %+.6e MHz)' % (
+                on, k, i0, i1, o['fch1_win'] + o['foff'] * C.CHAN_IDX, o['foff']))
+        print('dry-run: nada foi escrito; turboSETI nao rodou')
+        return 0
+    _log_options(a.outdir, a, 'execucao')
+    np.random.seed(C.SEED_CSE); _rng = np.random.default_rng(C.SEED_CSE)            # 9d.1 seed +24 (nao consumida no caminho real)
+    work = tempfile.mkdtemp(prefix='cse_real_work_', dir=a.outdir)
+    results = []
+    try:
+        for n, (on, k, i0, i1) in enumerate(cases, 1):
+            o = info[on]
+            p = os.path.join(work, 'cse_real_ON%d_slice%d.fil' % (on, k))
+            meta = inject_case(p, o, i0, i1, drift)
+            if meta['injected_channels_first_row'] != [C.CHAN_IDX]:
+                raise Parar('injecao fora do canal 48 000 na 1a integracao: %r' % meta['injected_channels_first_row'][:5])
+            dat = C.run_turbo(p, work)
+            hits = C.read_hits(dat)
+            ok, best = C.evaluate(hits, meta['f_inj_start_MHz'], drift)
+            fa = false_alarms(hits, meta['f_inj_start_MHz'], drift, offsets, window_range_MHz(o))
+            results.append(dict(case=n, on=on, slice=k, stem=o['stem'], integrations='%d-%d' % (i0, i1), recovered=bool(ok),
+                                n_hits=len(hits), best_hit_within_100Hz=best, **fa, **meta))
+            print('caso %2d ON%d fatia %d (%d-%d): %s; melhor hit <=100 Hz: %s; nulos %d/%d' % (
+                n, on, k, i0, i1, 'recuperada' if ok else 'nao recuperada',
+                ('SNR %.2f dF %.1f Hz dd %.4f Hz/s' % (best['snr'], best['df_hz'], best['dd'])) if best else 'nenhum',
+                fa['null_matches'], fa['null_evaluable']))
+    finally:
+        if not a.keep_injected:
+            shutil.rmtree(work, ignore_errors=True)
+    nrec = sum(r['recovered'] for r in results)
+    comp, cls, text = classify(nrec)
+    n_ev = sum(r['null_evaluable'] for r in results); n_fa = sum(r['null_matches'] for r in results)
+    out = dict(script=SCRIPT, script_sha256=shas[SCRIPT], cse_offcompleteness_sha256=shas['src/cse_offcompleteness.py'],
+               nature=WORDING, synthetic_only=False, input_sha256=shas, versions=versions, seed=C.SEED_CSE, null_offsets_seed_declared=NULL_SEED,
+               drift_injected_Hz_s=drift, drift_panels_1_3=vals, snr_panel_107=C.SNR_PANEL,
+               expected_slice_snr=C.SNR_PANEL * np.sqrt(C.N_SLICE / C.N_PANEL),
+               criteria=dict(snr_min=C.SNR_MIN, freq_tol_Hz=C.FREQ_TOL_HZ, drift_tol_Hz_s=C.DRIFT_TOL, completeness_min=C.COMPLETENESS_MIN),
+               turbo_params=C.TURBO, slices_used=C.SLICES, window=WIN_TAG, channel_index=C.CHAN_IDX,
+               phase2_logs_sha256={info[k]['stem']: info[k]['log_sha256'] for k in (1, 2, 3)},
+               recovered=nrec, denominator=C.N_CASES, completeness=comp, off_absence_classification=cls, verdict=text,
+               false_alarm=dict(null_evaluable=n_ev, null_matches=n_fa, rate=(n_fa / n_ev) if n_ev else None,
+                                note='descritivo (9b.2); nao muda a classificacao'),
+               cases=results)
+    jp = os.path.join(a.outdir, OUT_JSON); tp = os.path.join(a.outdir, OUT_TSV)
+    with open(jp, 'w', encoding='utf-8', newline='\n') as f:
+        json.dump(out, f, indent=1, ensure_ascii=False, sort_keys=True, default=float); f.write('\n')
+    cols = ['case', 'on', 'slice', 'stem', 'integrations', 'f_inj_start_MHz', 'sigma_setigen', 'amplitude_per_integration', 'recovered',
+            'n_hits', 'null_evaluable', 'null_matches', 'null_out_of_window_indeterminado']
+    with open(tp, 'w', encoding='utf-8', newline='') as f:
+        f.write('# CSE em dado real (%s); %s\n' % (SCRIPT, WORDING))
+        w = csv.DictWriter(f, fieldnames=cols, delimiter='\t', lineterminator='\n', extrasaction='ignore'); w.writeheader()
+        for r in results: w.writerow({c: (repr(r[c]) if isinstance(r[c], float) else r[c]) for c in cols})
+    with open(os.path.join(a.outdir, OUT_SHA), 'w', encoding='utf-8', newline='\n') as f:
+        for name in (OUT_JSON, OUT_TSV): f.write('%s  %s\n' % (sha256_file(os.path.join(a.outdir, name)), name))
+    print('CSE em dado real: recuperadas %d/%d = %.3f -> %s' % (nrec, C.N_CASES, comp, text))
+    print('falsos alarmes (9b.2, descritivo): %d de %d posicoes nulas avaliaveis' % (n_fa, n_ev))
+    return 0
+
+
+def build_parser():
+    ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
+    ap.add_argument('--rawdir', required=True, help='diretorio --rawdir da fase 2 (<stem>/W1/int_NNNN.bin)')
+    ap.add_argument('--logdir', required=True, help='diretorio com os logs raw_buffers_blc1_<stem>.sha256 da fase 2')
+    ap.add_argument('--null-offsets', required=True,
+                    help='OBRIGATORIO, sem padrao: TSV com os 400 offsets do 6.C1-b (coluna offset_Hz; "# seed=20261240"); sha256 no NOTES.md')
+    ap.add_argument('--phase1-report', default=PHASE1_DEFAULT, help='relatorio da fase 1 registrado (padrao: artefato do run 48485660934)')
+    ap.add_argument('--md5-reconcile', default=MD5REC_DEFAULT, help='md5_reconcile.tsv registrado (padrao: artefato do run 48485660934)')
+    ap.add_argument('--outdir', default=os.path.join(ROOT, 'runs', 'blc1', 'cse_real'))
+    ap.add_argument('--root', default=ROOT, help='raiz do repositorio (testes)')
+    ap.add_argument('--keep-injected', action='store_true', help='nao apagar os .fil com injecao (derivados de dado bruto: nunca publicar)')
+    ap.add_argument('--dry-run', action='store_true', help='valida tudo e nao escreve nada')
+    return ap
+
+
+def main(argv=None):
+    a = build_parser().parse_args(argv)
+    try:
+        with sem_rede():
+            return run(a)
+    except Parar as ex:
+        print('PARAR: %s' % ex, file=sys.stderr)
+        return 3
+
+
+if __name__ == '__main__':
+    sys.exit(main())

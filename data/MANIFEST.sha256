@@ -836,3 +836,6 @@ ea02b2908546645d59581c827908b1fd3bfc0d92f8462232c320bad4ff1655bd  tests/test_blc
 2dc59fe3d03bfe302ef6d0f03e0858135e7a9a73d97f574a612853362d9bf618  NOTES.md  # commit 6: secao Commit 6 (rota b do md5, CI, ressalvas do post, identidade, L6)
 7e8fc4a6ebd4055f27548b67543c5f1249364cce12e5656a5b454072a5cf4c8e  VERDICTS.csv  # commit 6: oito linhas de correcao MLc1-MLc8 acrescentadas (L6)
 7e3838e13ca93d598afed735a793ffa21e0c6fc218d5cad9ac38bbb79cc593c5  NOTES.md  # commit 7: secao Commit 7 (--phase md5 local, fase 1 bloqueada na box, fase 1 por GitHub Actions)
+7f222ded093d0a8e45ca3f9831944ee2771c7a21332a2abe1032baf9fbbc2833  src/cse_realdata_adapter.py  # commit 8: adaptador do CSE para dado real (9e.10), registrado antes de qualquer byte espectral
+59b73677f7f9a1086efd045a9e486a263de83fb75be533802072aefa904036ec  tests/test_cse_realdata_adapter.py  # commit 8: 13 testes sinteticos (setigen), sem rede
+9cd4f22009560372d5496e9ded052677b21210aa28fe345729e890294b922fad  NOTES.md  # commit 8: secao Commit 8 (adaptador do CSE para dado real, 9e.10)

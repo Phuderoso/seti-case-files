@@ -1,0 +1,246 @@
+#!/usr/bin/env python3
+"""Testes de src/cse_realdata_adapter.py SOMENTE com dados sinteticos: fatias no formato da fase 2 (int_NNNN.bin de 262 144 B + log
+raw_buffers_blc1_<stem>.sha256) geradas aqui com setigen (ruido gaussiano, seed 20261209), num repositorio temporario. Nenhum dado de BLC1,
+nenhuma rede. Os cabecalhos sao os do relatorio REAL da fase 1 (run 48485660934), que so tem metadados de cabecalho."""
+import contextlib, hashlib, io, json, os, shutil, socket, sys, tempfile, unittest
+import numpy as np
+HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE); sys.path.insert(0, os.path.join(ROOT, 'src'))
+import cse_realdata_adapter as A
+import cse_offcompleteness as C
+import blc1_fetch as B
+
+SEED = 20261209
+P1 = A.PHASE1_DEFAULT; MR = A.MD5REC_DEFAULT
+NULLS = os.path.join('data', 'blc1', 'test_null_offsets_6C1b.tsv')
+COPY = ['PREREG.md', 'src/cse_offcompleteness.py', 'src/blc1_fetch.py', 'data/blc1/blc1_fetch_plan.tsv', 'data/blc1/header_reference.tsv',
+        'data/blc1/blc1_published.tsv', P1, MR]
+
+
+def sha(p):
+    with open(p, 'rb') as f: return hashlib.sha256(f.read()).hexdigest()
+
+
+def rd(p, mode='r'):
+    with open(p, mode, **({} if 'b' in mode else dict(encoding='utf-8'))) as f: return f.read()
+
+
+def wr(p, data):
+    with open(p, 'wb' if isinstance(data, bytes) else 'w', **({} if isinstance(data, bytes) else dict(encoding='utf-8'))) as f: f.write(data)
+
+
+def write_nulls(path, n=400, seed_line=True, bad=None):
+    rng = np.random.default_rng(SEED + 31)
+    ms = np.arange(25, 999); ms = np.concatenate([ms, -ms]); pick = rng.choice(ms, size=n, replace=False)
+    offs = ['%r' % (int(m) * 80.1) for m in pick]
+    if bad: offs[0] = bad
+    with open(path, 'w', encoding='utf-8') as f:
+        f.write('# offsets de teste (sinteticos)\n')
+        if seed_line: f.write('# seed=20261240\n')
+        f.write('offset_Hz\n' + '\n'.join(offs) + '\n')
+
+
+def register(root, extra=()):
+    pre = sha(os.path.join(root, 'PREREG.md'))
+    lines = ['AUDITADO: Elyra Kryptos, teste, PREREG.md sha256 %s' % pre, 'AUDITADO: Elyra Voynich, teste, PREREG.md sha256 %s' % pre]
+    for rel in COPY[1:] + [NULLS] + list(extra):
+        lines.append('%s %s' % (rel, sha(os.path.join(root, rel))))
+    lines.append('src/cse_realdata_adapter.py %s' % sha(A.__file__))
+    wr(os.path.join(root, 'NOTES.md'), '\n'.join(lines) + '\n')
+
+
+@contextlib.contextmanager
+def registered_turbo():
+    """o venv local pode ter outra versao do patch de log; o teste ponta a ponta aceita o find_doppler.py instalado.
+    A recusa de sha nao registrado e testada a parte (test_turbo_patch_sha_refused)."""
+    import turbo_seti.find_doppler.find_doppler as fd
+    saved = A.FIND_DOPPLER_SHA256
+    A.FIND_DOPPLER_SHA256 = set(saved) | {sha(fd.__file__)}
+    try: yield
+    finally: A.FIND_DOPPLER_SHA256 = saved
+
+
+class TAdapter(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import setigen as stg
+        from astropy import units as u
+        cls.tmp = tempfile.mkdtemp(prefix='cse_real_test_')
+        cls.root = os.path.join(cls.tmp, 'repo'); cls.raw = os.path.join(cls.tmp, 'raw'); cls.logs = os.path.join(cls.tmp, 'logs')
+        for rel in COPY:
+            os.makedirs(os.path.dirname(os.path.join(cls.root, rel)), exist_ok=True); shutil.copyfile(os.path.join(ROOT, rel), os.path.join(cls.root, rel))
+        write_nulls(os.path.join(cls.root, NULLS))
+        register(cls.root)
+        plan = B.read_tsv(os.path.join(cls.root, 'data', 'blc1', 'blc1_fetch_plan.tsv'))
+        p1 = {r['stem']: r for r in B.read_tsv(os.path.join(cls.root, P1))}
+        ons, _ = A.plan_cases(plan)
+        cls.stems = [B.stem_of(r) for r in ons]
+        for n, stem in enumerate(cls.stems):
+            ch_c, lo, first, stride, length = [int(x) for x in dict(x.split(':', 1) for x in p1[stem]['windows(ch_c,lo,first_offset,stride,length)'].split())['W1'].split(',')]
+            fr = stg.Frame(fchans=A.NWIN, tchans=90, df=C.DF_HZ * u.Hz, dt=C.TSAMP * u.s, fch1=float(p1[stem]['fch1']) * u.MHz, seed=SEED + n)
+            fr.add_noise(x_mean=10.0, x_std=1.0, noise_type='gaussian')
+            data = np.asarray(fr.data, dtype='<f4')
+            os.makedirs(os.path.join(cls.raw, stem, 'W1'), exist_ok=True)
+            os.makedirs(cls.logs, exist_ok=True)
+            with open(os.path.join(cls.logs, 'raw_buffers_blc1_%s.sha256' % stem), 'w', encoding='utf-8') as lf:
+                for i in range(90):
+                    b = data[i].tobytes(); rel = '%s/W1/int_%04d.bin' % (stem, i)
+                    wr(os.path.join(cls.raw, rel), b)
+                    lf.write('%s  %s  offset=%d length=%d\n' % (hashlib.sha256(b).hexdigest(), rel, first + i * stride, length))
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def args(self, out, *extra):
+        return ['--root', self.root, '--rawdir', self.raw, '--logdir', self.logs, '--null-offsets', NULLS, '--outdir', out] + list(extra)
+
+    def quiet(self, argv):
+        e = io.StringIO()
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(e):
+            rc = A.main(argv)
+        return rc, e.getvalue()
+
+    # --- constantes e reuso do CSE sintetico
+    def test_reuses_cse_constants_unchanged(self):
+        self.assertEqual(sha(os.path.join(ROOT, 'src', 'cse_offcompleteness.py')), 'aba788dae55225be8bbc8464390daceb8c5fa918df7cc4be8ce978c3d8b654c2')
+        self.assertEqual((C.SEED_CSE, C.N_CASES, C.CHAN_IDX, A.NWIN, A.NULL_SEED), (20261209 + 24, 15, 48000, 65536, 20261209 + 31))
+        _, cases = A.plan_cases(B.read_tsv(os.path.join(ROOT, 'data', 'blc1', 'blc1_fetch_plan.tsv')))
+        self.assertEqual([(c[2], c[3]) for c in cases], [tuple(s) for s in C.SLICES] * 3)
+
+    # --- validacao de cabecalho / fatias
+    def test_header_validation_accepts_registered(self):
+        info, cases = A.validate_inputs(self.root, self.raw, self.logs, os.path.join(self.root, P1), os.path.join(self.root, MR))
+        self.assertEqual(len(cases), 15); self.assertEqual([info[k]['stem'] for k in (1, 2, 3)], self.stems)
+        self.assertGreater(info[1]['foff'], 0)                                           # sinal de foff lido do cabecalho (fase 1)
+        self.assertEqual(len(info[1]['ints']), 90)
+
+    def _p1_variant(self, edit):
+        txt = edit(rd(os.path.join(self.root, P1)).split('\n'))
+        p = os.path.join(self.tmp, 'p1_variant.tsv'); wr(p, '\n'.join(txt)); return p
+
+    def _reject(self, p1=None, raw=None, logs=None):
+        with self.assertRaises(B.Parar):
+            A.validate_inputs(self.root, raw or self.raw, logs or self.logs, p1 or os.path.join(self.root, P1), os.path.join(self.root, MR))
+
+    def test_header_validation_rejects(self):
+        s = self.stems[1]
+        self._reject(self._p1_variant(lambda t: [l.replace('\t33554432\t', '\t33554431\t') if s in l else l for l in t]))     # nchans
+        self._reject(self._p1_variant(lambda t: [l.replace('\t960.0\t', '\t960.5\t') if s in l else l for l in t]))           # fch1 na sessao/centro
+        self._reject(self._p1_variant(lambda t: [l.replace('\t16.777216\t', '\t16.9\t') if s in l else l for l in t]))        # tsamp
+        self._reject(self._p1_variant(lambda t: [l.replace('\t14361297202\t', '\t14361297201\t') if s in l else l for l in t]))  # tamanho
+        self._reject(self._p1_variant(lambda t: [t[0].replace('parada: nao', 'parada: PARAR')] + t[1:]))                      # fase 1 PARAR
+
+    def test_slice_integrity_rejects(self):
+        bad = os.path.join(self.tmp, 'raw_bad'); shutil.copytree(self.raw, bad)
+        p = os.path.join(bad, self.stems[0], 'W1', 'int_0005.bin'); b = bytearray(rd(p, 'rb')); b[0] ^= 1; wr(p, bytes(b))
+        self._reject(raw=bad)                                                             # sha diverge do log
+        os.remove(p); self._reject(raw=bad)                                               # fatia ausente
+        shutil.rmtree(bad)
+        lg = os.path.join(self.tmp, 'logs_bad'); shutil.copytree(self.logs, lg)
+        f = os.path.join(lg, 'raw_buffers_blc1_%s.sha256' % self.stems[2])
+        wr(f, ''.join(l for l in rd(os.path.join(self.logs, os.path.basename(f))).splitlines(True) if 'int_0089' not in l))
+        self._reject(logs=lg); shutil.rmtree(lg)                                          # integracao 89 fora do log
+
+    # --- recusas
+    def test_refuses_without_required_args(self):
+        for argv in ([], ['--rawdir', 'x', '--logdir', 'y'], ['--rawdir', 'x', '--null-offsets', 'z'], ['--logdir', 'y', '--null-offsets', 'z']):
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as cm:
+                A.main(argv)
+            self.assertEqual(cm.exception.code, 2)
+
+    def test_refuses_unregistered_or_unaudited(self):
+        out = os.path.join(self.tmp, 'out_unreg')
+        notes = os.path.join(self.root, 'NOTES.md'); keep = rd(notes)
+        try:
+            wr(notes, '\n'.join(l for l in keep.splitlines() if 'Voynich' not in l))
+            rc, err = self.quiet(self.args(out, '--dry-run')); self.assertEqual(rc, 3); self.assertIn('AUDITADO', err)
+            wr(notes, '\n'.join(l for l in keep.splitlines() if not l.startswith(NULLS)))
+            rc, err = self.quiet(self.args(out, '--dry-run')); self.assertEqual(rc, 3); self.assertIn('nao registrado', err)
+            wr(notes, '\n'.join(l for l in keep.splitlines() if not l.startswith('src/cse_realdata_adapter.py')))
+            rc, err = self.quiet(self.args(out, '--dry-run')); self.assertEqual(rc, 3); self.assertIn('cse_realdata_adapter', err)
+        finally:
+            wr(notes, keep)
+        self.assertFalse(os.path.exists(out))
+
+    def test_turbo_patch_sha_refused(self):
+        saved = A.FIND_DOPPLER_SHA256; A.FIND_DOPPLER_SHA256 = {'0' * 64}
+        try:
+            with self.assertRaises(B.Parar): A.check_versions()
+        finally: A.FIND_DOPPLER_SHA256 = saved
+
+    def test_null_offsets_validation(self):
+        p = os.path.join(self.tmp, 'nulls.tsv')
+        write_nulls(p); self.assertEqual(len(A.load_null_offsets(p)), 400)
+        for kw in (dict(n=399), dict(seed_line=False), dict(bad='2050.0'), dict(bad='%r' % (1000 * 80.1))):
+            write_nulls(p, **kw)
+            with self.assertRaises(B.Parar): A.load_null_offsets(p)
+
+    # --- completude, classificacao, falsos alarmes
+    def test_recovery_fraction_and_threshold(self):
+        self.assertEqual(A.classify(7)[1], 'nao_informativa'); self.assertAlmostEqual(A.classify(7)[0], 7 / 15)
+        self.assertEqual(A.classify(8)[1], 'informativa'); self.assertAlmostEqual(A.classify(8)[0], 8 / 15)
+        self.assertEqual(A.classify(0)[1], 'nao_informativa'); self.assertEqual(A.classify(15)[1], 'informativa')
+        for n in range(16):
+            v = A.classify(n)[2].lower(); self.assertNotIn('detec', v); self.assertNotIn('sinal de interesse', v)
+
+    def test_false_alarm_count(self):
+        f0, d = 982.06, 0.0307
+        hits = [dict(drift=d, snr=6.0, freq_MHz=f0 + 8010e-6, index=0), dict(drift=d, snr=4.0, freq_MHz=f0 + 16020e-6, index=0)]
+        r = A.false_alarms(hits, f0, d, [8010.0, 16020.0, -2002.5, 79939.8], (f0 - 0.2, f0 + 0.07))
+        self.assertEqual(r, dict(null_evaluable=3, null_matches=1, null_out_of_window_indeterminado=1))
+
+    # --- rede e dry-run
+    def test_no_network_guard(self):
+        with A.sem_rede():
+            with self.assertRaises(A.RedeProibida): socket.create_connection(('127.0.0.1', 9))
+            with self.assertRaises(A.RedeProibida): socket.getaddrinfo('example.org', 80)
+            s = socket.socket()
+            try:
+                with self.assertRaises(A.RedeProibida): s.connect(('127.0.0.1', 9))
+            finally: s.close()
+        self.assertIsNot(socket.create_connection, None)
+        self.assertEqual(socket.create_connection.__name__, 'create_connection')
+
+    def test_dry_run_writes_nothing(self):
+        out = os.path.join(self.tmp, 'out_dry')
+        def snap():
+            return sorted((os.path.relpath(os.path.join(d, f), self.tmp), os.path.getsize(os.path.join(d, f))) for d, _, fs in os.walk(self.tmp) for f in fs)
+        before = snap()
+        with registered_turbo(): rc, err = self.quiet(self.args(out, '--dry-run'))
+        self.assertEqual(rc, 0, err); self.assertFalse(os.path.exists(out)); self.assertEqual(before, snap())
+
+    # --- ponta a ponta (turboSETI real, 15 casos), duas vezes: deterministico e sem rede
+    def test_end_to_end_deterministic_no_network(self):
+        calls = []
+        real_connect = socket.socket.connect
+        def spy(self_, *a): calls.append(a); return real_connect(self_, *a)
+        socket.socket.connect = spy
+        try:
+            outs = []
+            for tag in ('a', 'b'):
+                out = os.path.join(self.tmp, 'out_' + tag)
+                with registered_turbo(): rc, err = self.quiet(self.args(out))
+                self.assertEqual(rc, 0, err); outs.append(out)
+        finally:
+            socket.socket.connect = real_connect
+        self.assertEqual(calls, [])
+        s = [rd(os.path.join(o, A.OUT_SHA)) for o in outs]
+        self.assertEqual(s[0], s[1])                                                      # mesma seed/entrada => mesmo sha das saidas
+        for o in outs:
+            self.assertEqual(sorted(os.listdir(o)), sorted([A.OUT_JSON, A.OUT_TSV, A.OUT_SHA, A.OUT_LOG]))   # .fil com injecao apagados
+        r = json.loads(rd(os.path.join(outs[0], A.OUT_JSON)))
+        self.assertEqual((r['denominator'], len(r['cases']), r['seed'], r['synthetic_only']), (15, 15, 20261209 + 24, False))
+        self.assertAlmostEqual(r['completeness'], r['recovered'] / 15)
+        self.assertEqual(r['off_absence_classification'], A.classify(r['recovered'])[1])
+        for c in r['cases']:
+            self.assertEqual(c['injected_channels_first_row'], [48000])
+            self.assertEqual(c['injected_channels_last_row'], [48002])                    # foff > 0, deriva +0,0307 Hz/s
+            self.assertAlmostEqual(c['amplitude_per_integration'], 10.2 * c['sigma_setigen'] / 107 ** 0.5, places=6)
+            self.assertEqual(c['null_evaluable'] + c['null_out_of_window_indeterminado'], 400)
+        txt = rd(os.path.join(outs[0], A.OUT_JSON))
+        self.assertNotIn(self.tmp, txt)                                                   # sem caminho absoluto
+        self.assertNotIn('sinal de interesse', txt.lower())
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=1)
