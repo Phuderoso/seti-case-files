@@ -15,7 +15,7 @@ import make_snr_range as S
 SEED = 20261209
 P1 = A.PHASE1_DEFAULT; MR = A.MD5REC_DEFAULT
 NULLS = os.path.join('data', 'blc1', 'test_null_offsets_6C1b.tsv')
-COPY = ['PREREG.md', 'src/cse_offcompleteness.py', 'src/blc1_fetch.py', 'data/blc1/blc1_fetch_plan.tsv', 'data/blc1/header_reference.tsv',
+COPY = ['PREREG.md', 'prereg_addenda/ADENDO_9f_BLC1.md', 'src/cse_offcompleteness.py', 'src/blc1_fetch.py', 'data/blc1/blc1_fetch_plan.tsv', 'data/blc1/header_reference.tsv',
         'data/blc1/blc1_published.tsv', P1, MR]
 
 
@@ -50,11 +50,16 @@ def write_nulls(path, n=400, seed_line=True, bad=None, force=None):
 
 def register(root, extra=()):
     pre = sha(os.path.join(root, 'PREREG.md'))
-    lines = ['AUDITADO: Elyra Kryptos, teste, PREREG.md sha256 %s' % pre, 'AUDITADO: Elyra Voynich, teste, PREREG.md sha256 %s' % pre]
-    for rel in COPY[1:] + [NULLS] + list(extra):
+    add = sha(os.path.join(root, 'prereg_addenda/ADENDO_9f_BLC1.md')); fetch = sha(os.path.join(root, 'src/blc1_fetch.py'))
+    # commit 14: o portao AUDITADO do adaptador (audit_gate importado do blc1_fetch) e o estrito: linha inteira no formato exato (9d.7 + 9f + script)
+    lines = ['AUDITADO: Elyra %s, 2026-12-10T10:3%d:00Z, PREREG.md sha256 %s, ADENDO_9f_BLC1.md sha256 %s, src/blc1_fetch.py sha256 %s' % (who, i, pre, add, fetch)
+             for i, who in enumerate(('Kryptos', 'Voynich'))]
+    for rel in COPY[2:] + [NULLS] + list(extra):
         lines.append('%s %s' % (rel, sha(os.path.join(root, rel))))
     lines.append('ADAPTADOR_ATUAL: sha256=%s' % sha(A.__file__))                  # S-1 (commit 11): so o sha ATUAL passa o portao
     lines.append('BLC1_FETCH_ATUAL: sha256=%s' % sha(os.path.join(root, 'src/blc1_fetch.py')))   # commit 13: o portao do adaptador tambem exige o blc1_fetch.py ATUAL e nao revogado
+    lines.append('PLANO_ATUAL: sha256=%s' % sha(os.path.join(root, 'data/blc1/blc1_fetch_plan.tsv')))       # commit 14 (W-4): plano e referencia ATUAIS, nao "sha em qualquer lugar"
+    lines.append('HEADER_REF_ATUAL: sha256=%s' % sha(os.path.join(root, 'data/blc1/header_reference.tsv')))
     lines.append(RANGE_LINE)
     wr(os.path.join(root, 'NOTES.md'), '\n'.join(lines) + '\n')
 
@@ -427,7 +432,8 @@ class TAdapter(unittest.TestCase):
     # --- commit 11, S-1: o portao aceita SO o sha atual do adaptador; os antigos (que continuam no NOTES como historico) falham
     OLD = {'7f222ded093d0a8e45ca3f9831944ee2771c7a21332a2abe1032baf9fbbc2833': 'commit 8', '5bec605e8e5c99fce145cf27c42f13e37fff3f93b530449293172de9f36bc46e': 'commit 9',
            '917afcaeba19029fcee17209dfb00b33f997c8e4f871e3272579531c54f2c33c': 'commit 10',
-           'c2685921fbdea3d430fc19b900ad2bc6af1d6a142e33cf61676f9d5c07f37df3': 'commits 11 e 12 (superseded by commit 13)'}
+           'c2685921fbdea3d430fc19b900ad2bc6af1d6a142e33cf61676f9d5c07f37df3': 'commits 11 e 12 (superseded by commit 13)',
+           'a25beb3484e79d171611d9d9d4472addc54c861c1d8cc967b30b4f7267dee18c': 'commit 13 (superseded by commit 14)'}
 
     def test_s1_gate_accepts_only_current_sha(self):
         me = sha(A.__file__); notes = os.path.join(self.root, 'NOTES.md'); keep = rd(notes)
@@ -508,7 +514,7 @@ class TAdapter(unittest.TestCase):
         self.assertEqual(B.fetch_gate(ROOT, notes), [])                                                 # o NOTES REAL aponta para o blc1_fetch.py deste repositorio
         lines = [l.strip() for l in notes.splitlines()]
         self.assertEqual([l for l in lines if l.startswith('BLC1_FETCH_ATUAL:')][-1], 'BLC1_FETCH_ATUAL: sha256=%s' % me)
-        for old in ('da65decc85d203d40ad52bdafa452bda0951213910f67c778bebea3ad0665a6e', '82692f065f4e57711322a21272b6232bcffd8ceec1bd9eaf5e6d3fb2d9be428e'):
+        for old in ('da65decc85d203d40ad52bdafa452bda0951213910f67c778bebea3ad0665a6e', '82692f065f4e57711322a21272b6232bcffd8ceec1bd9eaf5e6d3fb2d9be428e', 'dd59f1e37351b4db5f019e4513a1b6d9c5391b9919d00bf53da8e937c6e94c77'):
             self.assertIn('BLC1_FETCH_REVOGADO: sha256=%s' % old, lines); self.assertIn(old, B.REVOKED_FETCH_SHA256)
 
     def test_s1_real_notes_current_and_revoked_lines(self):
@@ -520,6 +526,43 @@ class TAdapter(unittest.TestCase):
         for old in self.OLD:
             self.assertIn('ADAPTADOR_REVOGADO: sha256=%s' % old, lines); self.assertIn(old, A.REVOKED_ADAPTER_SHA256)
         self.assertEqual(set(A.REVOKED_ADAPTER_SHA256), set(self.OLD)); self.assertNotIn(me, A.REVOKED_ADAPTER_SHA256)
+
+    # --- commit 14, W-2b: o portao AUDITADO do adaptador e o estrito; W-4: PLANO_ATUAL / HEADER_REF_ATUAL
+    def test_c14_w2b_adapter_uses_strict_audit_gate(self):
+        notes = os.path.join(self.root, 'NOTES.md'); keep = rd(notes); pre = sha(os.path.join(self.root, 'PREREG.md'))
+        k, v = [l for l in keep.splitlines() if 'AUDITADO:' in l]
+        rest = '\n'.join(l for l in keep.splitlines() if 'AUDITADO:' not in l) + '\n'
+        old9e = 'AUDITADO: Elyra Kryptos, teste, PREREG.md sha256 %s\nAUDITADO: Elyra Voynich, teste, PREREG.md sha256 %s\n' % (pre, pre)
+        try:
+            self.assertEqual(A.check_gate(self.root, [NULLS]).get(A.SCRIPT), sha(A.__file__))
+            for name, txt in (('so as linhas do 9e', rest + old9e), ('so Kryptos', rest + k + '\n'), ('Kryptos duas vezes', rest + k + '\n' + k + '\n'),
+                              ('NAO AUDITADO', rest + 'NAO ' + k + '\nNAO ' + v + '\n'), ('em bloco de codigo', rest + '```\n' + k + '\n' + v + '\n```\n'),
+                              ('em comentario', rest + '<!--\n' + k + '\n' + v + '\n-->\n'), ('recuadas', rest + ' ' + k + '\n ' + v + '\n'),
+                              ('script antigo', rest + (k + '\n' + v + '\n').replace(sha(os.path.join(self.root, 'src/blc1_fetch.py')), 'dd59f1e37351b4db5f019e4513a1b6d9c5391b9919d00bf53da8e937c6e94c77'))):
+                wr(notes, txt)
+                with self.assertRaises(B.Parar, msg=name) as cm: A.check_gate(self.root, [NULLS])
+                self.assertIn('portao de auditoria fechado', str(cm.exception), name)
+            wr(notes, keep); ad = os.path.join(self.root, 'prereg_addenda', 'ADENDO_9G_BLC1.md'); wr(ad, 'novo\n')
+            try:
+                with self.assertRaises(B.Parar): A.check_gate(self.root, [NULLS])
+            finally: os.remove(ad)
+            self.assertFalse(hasattr(B, 'audit_gate'))                                           # o portao antigo (so PREREG) nao existe mais
+        finally:
+            wr(notes, keep)
+
+    def test_c14_w4_old_plan_or_header_reference_refused(self):
+        notes = os.path.join(self.root, 'NOTES.md'); keep = rd(notes); plan = os.path.join(self.root, 'data/blc1/blc1_fetch_plan.tsv'); cur = sha(plan)
+        try:
+            for name, txt in (('sem PLANO_ATUAL', '\n'.join(l for l in keep.splitlines() if not l.startswith('PLANO_ATUAL')) + '\n- historico plano %s\n' % cur),
+                              ('PLANO_ATUAL antigo por ultimo', keep + 'PLANO_ATUAL: sha256=f6addeaf4f97a74d84eeb077eeab220ba59ef7e4a715bfef4ed338db7118ee06\n'),
+                              ('PLANO_ATUAL ilegivel', keep + 'PLANO_ATUAL: %s\n' % cur), ('HEADER_REF_ATUAL antigo', keep + 'HEADER_REF_ATUAL: sha256=1a2a1f923a8ff230d5cac073479635ab34f81a633f9687232e079709853a9b75\n')):
+                wr(notes, txt)
+                with self.assertRaises(B.Parar, msg=name) as cm: A.check_gate(self.root, [NULLS])
+                self.assertIn('W-4', str(cm.exception), name)
+            wr(notes, keep + '```\nPLANO_ATUAL: sha256=%s\n```\n> PLANO_ATUAL: sha256=%s\n' % ('5' * 64, '6' * 64))            # em codigo/citacao: nao conta, o atual continua valendo
+            A.check_gate(self.root, [NULLS])
+        finally:
+            wr(notes, keep)
 
     # --- commit 11, S-2: o veredito diz por que e "(parcial)", com redacao distinta para cada motivo
     def test_s2_verdict_states_the_parcial_reason(self):

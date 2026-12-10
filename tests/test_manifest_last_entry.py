@@ -2,7 +2,7 @@
 """Teste de tools/manifest_last_entry.awk (commit 11) e da verificacao "ultima entrada de cada caminho" de data/MANIFEST.sha256.
 Sem rede, sem dado de BLC1; usa so awk e sha256sum (POSIX). NEUTRO PARA O CI: nao esta no .github/workflows/repro.yml (o workflow nao
 foi alterado); roda a mao com `python3 tests/test_manifest_last_entry.py`. Sem awk ou sem sha256sum no PATH, os testes sao pulados."""
-import hashlib, os, shutil, subprocess, sys, tempfile, unittest
+import gc, hashlib, os, shutil, subprocess, sys, tempfile, unittest, warnings
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE)
 AWK = os.path.join(ROOT, 'tools', 'manifest_last_entry.awk')
 HAVE = bool(shutil.which('awk') and shutil.which('sha256sum'))
@@ -11,13 +11,27 @@ HAVE = bool(shutil.which('awk') and shutil.which('sha256sum'))
 def sha(b): return hashlib.sha256(b).hexdigest()
 
 
+class _SemVazamento(unittest.TestCase):
+    """commit 14 (N6 da Firefly): nenhum teste desta suite pode deixar arquivo aberto; os ResourceWarning sao gravados e conferidos no tearDown (como no _Base do test_blc1_fetch)."""
+    def setUp(self):
+        self._wctx = warnings.catch_warnings(record=True); self._wlog = self._wctx.__enter__(); warnings.simplefilter('always', ResourceWarning)
+    def tearDown(self):
+        gc.collect(); self._wctx.__exit__(None, None, None)
+        rw = ['%s:%s %s' % (os.path.basename(w.filename), w.lineno, w.message) for w in self._wlog if issubclass(w.category, ResourceWarning)]
+        self.assertEqual(rw, [], 'ResourceWarning (arquivo nao fechado)')
+
+
+def _read_bytes(p):
+    with open(p, 'rb') as f: return f.read()          # commit 14 (N6): fechado
+
+
 def last_entries(manifest):
     r = subprocess.run(['awk', '-f', AWK, manifest], capture_output=True, text=True)
     return r.returncode, r.stdout, r.stderr
 
 
 @unittest.skipUnless(HAVE, 'awk/sha256sum ausentes')
-class TManifestLastEntry(unittest.TestCase):
+class TManifestLastEntry(_SemVazamento):
     def test_synthetic_manifest_last_entry_per_path(self):
         d = tempfile.mkdtemp(prefix='manifest_test_')
         try:
@@ -63,7 +77,7 @@ class TManifestLastEntry(unittest.TestCase):
             self.assertGreaterEqual(n_ok, 121)          # commit 13 (T-3b/T-4): --ignore-missing esconde caminho trocado; o minimo de OK impede que "0 FAILED" seja so porque nada foi conferido
         finally:
             shutil.rmtree(d, ignore_errors=True)
-        self.assertIn('%s  rfi_sources/SOURCES.tsv' % hashlib.sha256(open(os.path.join(ROOT, 'rfi_sources', 'SOURCES.tsv'), 'rb').read()).hexdigest(), out.splitlines())
+        self.assertIn('%s  rfi_sources/SOURCES.tsv' % sha(_read_bytes(os.path.join(ROOT, 'rfi_sources', 'SOURCES.tsv'))), out.splitlines())
 
 
 if __name__ == '__main__':

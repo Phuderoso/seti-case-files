@@ -2,7 +2,8 @@
 """blc1_fetch.py - ferramenta de leitura de BLC1 (Adendos 9, 9b, 9c, 9d, 9e). Biblioteca padrao apenas (Python >= 3.8); roda no Mac da Firefly.
 
 NENHUM dado e lido ao importar ou com --dry-run. TODAS as fases de leitura que tocam o servidor de dados (phase1, canary e phase2) exigem:
-  (1) --audited; (2) NOTES.md com registros AUDITADO de Elyra Kryptos E de Elyra Voynich que citem o sha256 do PREREG.md COMPLETO atual (9d.7, 9e.7);
+  (1) --audited; (2) NOTES.md com registros AUDITADO de Elyra Kryptos E de Elyra Voynich que citem o sha256 do PREREG.md COMPLETO atual (9d.7, 9e.7) e, desde o
+      commit 13/14, tambem o do ADENDO_9f_BLC1.md e o deste script, no formato exato AUDITADO_RE (ver Commit 14 abaixo);
   (3) os shas de header_reference.tsv, blc1_fetch_plan.tsv e deste script registrados no NOTES.md ANTES (9d.3).
 A fase phase1 (HEAD e bytes do cabecalho .fil, nenhum byte espectral) tambem fica atras desse portao (9e.5). A fase md5 e offline e nao toca o servidor de dados.
 
@@ -27,6 +28,16 @@ redirecionamento para fora, => PARAR antes de conectar; sem lista configurada =>
 rename e um canary.json ok=false/'in_progress' o substitui) e termina ok=false em QUALQUER excecao (nao so Parar); grava script_sha256 e a fase 2 so aceita o canario feito por ESTE
 script; (2b, U-2) canary e phase2 so abrem com uma linha AUDITADO de Kryptos E de Voynich que cite JUNTOS o sha do PREREG.md, o do ultimo adendo em vigor (9f) e o sha deste script
 (a linha do 9e sozinha, ou uma linha de outro sha de script, nao conta); (2c, U-1) Content-Range com total '*' ou diferente do tamanho esperado => PARAR; (3) --dry-run sai com codigo != 0 se o script (em execucao ou no repositorio) estiver revogado ou nao for o ATUAL do NOTES; (4) todo arquivo aberto e fechado (sem ResourceWarning).
+Commit 14 (endurecimento, sem mudanca de metodo; V-1..V-6 da Kryptos e N1..N7 da Firefly ao commit 13): (1) a linha AUDITADO so conta se for a LINHA INTEIRA, na coluna 0, no formato
+exato AUDITADO_RE (o formato do 9d.7 + os shas do adendo em vigor e deste script), fora de bloco de codigo cercado e de comentario HTML; "NAO AUDITADO:", linha recuada, citacao '>' ou
+texto em volta nao contam; a mesma auditora duas vezes conta uma so; (2) phase1, canary e phase2 usam o MESMO portao estrito (as linhas do 9e nao abrem nada com este script);
+(3) a fase 1 passa expected_total ao range_get; (4) qualquer outro arquivo ADENDO* em prereg_addenda (sem diferenciar maiusculas: ADENDO_9g, ADENDO_9G, ADENDO_9f2, ADENDO_10_...)
+fecha o portao; (5) o canario confere todos os portoes ANTES de mexer no canary.json; (6) Location malformado e canary.json sem campos => PARAR (rc 3), sem traceback;
+(7, W-4 da Voynich) plano e header_reference so passam se forem o da ULTIMA linha valida PLANO_ATUAL / HEADER_REF_ATUAL do NOTES (antes bastava o sha em qualquer lugar);
+(8, W-5) a fase 1 grava runs/blc1/phase1_binding.json (sha do relatorio, do script, do plano e da header_reference) e a fase 2 recusa relatorio que nao bata, recalcula os
+offsets a partir do plano, da header_reference e do cabecalho do relatorio e recusa qualquer pedido fora deles; (9, W-10) a lista de hosts e de triplas (esquema, host, porta).
+LIMITE (dito tambem no NOTES e no README): a linha AUDITADO e TEXTO SEM AUTENTICACAO. Nao ha assinatura: a integridade dela vem so de o NOTES.md ser so de acrescimo e de so mudar
+pelo portao da Firefly (historico do git, revisao), nao de criptografia. Quem tem poder de commit no repositorio consegue escrever uma linha valida.
 """
 import argparse, csv, datetime, hashlib, http.client, json, os, re, shutil, socket, ssl, struct, sys, time, urllib.parse
 
@@ -43,6 +54,7 @@ FETCH_REVOKED_TAG = 'BLC1_FETCH_REVOGADO'   # linhas do NOTES "BLC1_FETCH_REVOGA
 REVOKED_FETCH_SHA256 = {     # versoes anteriores deste script, REVOGADAS para toda leitura atras do portao (canary, phase1, phase2); o sha deste script nao pode estar aqui
     'da65decc85d203d40ad52bdafa452bda0951213910f67c778bebea3ad0665a6e': 'commits 5 a 11: canario por GET inteiro; check_disk so do --rawdir',
     '82692f065f4e57711322a21272b6232bcffd8ceec1bd9eaf5e6d3fb2d9be428e': 'commit 12: superseded by commit 13 fail-closed fixes (lista de hosts permitidos, canary.json invalidado e com script_sha256, --dry-run fechado)',
+    'dd59f1e37351b4db5f019e4513a1b6d9c5391b9919d00bf53da8e937c6e94c77': 'commit 13: superseded by commit 14 fail-closed fixes (AUDITADO ancorado fora de codigo/comentario, fase 1 no portao estrito, adendo novo em qualquer grafia fecha)',
 }
 CANARY_MAX_AGE_H = 48             # 9c.2
 USER_AGENT = 'blc1_fetch/1.0 (seti-case-files; leitura por Range)'
@@ -202,7 +214,8 @@ def window_offsets(h, hlen, fcen, nwin):
 # ---------------------------------------------------------------- HTTP (um unico cliente para tudo)
 def endpoint_of(u):
     """(host em minusculas, porta) de uma URL http/https; esquema estranho, usuario:senha na URL, porta invalida ou host vazio => PARAR."""
-    p = urllib.parse.urlsplit(u)
+    try: p = urllib.parse.urlsplit(u)
+    except ValueError: raise Parar('URL malformada (commit 14, V-3)')
     if p.scheme not in ('http', 'https'): raise Parar('esquema nao suportado: ' + p.scheme)
     if p.username is not None or p.password is not None: raise Parar('URL com usuario/senha recusada')
     try: port = p.port
@@ -211,31 +224,45 @@ def endpoint_of(u):
     if not host: raise Parar('URL sem host')
     return host, (port or (443 if p.scheme == 'https' else 80))
 
+def endpoint3_of(u):
+    """commit 14 (W-10): (esquema, host, porta) de uma URL; mesmas recusas do endpoint_of."""
+    host, port = endpoint_of(u)
+    return urllib.parse.urlsplit(u).scheme, host, port
+
+def fmt_ep(ep):
+    return '%s://%s:%d' % ep
+
 def plan_hosts(plan):
-    """Commit 13: lista de hosts permitidos = os pares (host, porta) das URLs do PLANO fixado (blc1_fetch_plan.tsv, sha registrado no NOTES). So estes."""
-    return frozenset(endpoint_of(r['url']) for r in plan if r.get('url'))
+    """Commit 13 + 14 (W-10): lista de hosts permitidos = as triplas (esquema, host, porta) das URLs do PLANO fixado (o PLANO_ATUAL do NOTES). So estas
+    (o plano real da http://blpd2.ssl.berkeley.edu:80; https na porta 80, ou http em outra porta, => PARAR)."""
+    return frozenset(endpoint3_of(r['url']) for r in plan if r.get('url'))
 
 class Net(object):
     def __init__(self, timeout=60, pause=0.0, allowed_hosts=None):
-        """allowed_hosts: iteravel de (host, porta) vindo do plano fixado (plan_hosts). None/vazio => nenhuma conexao e aberta (falha fechada)."""
+        """allowed_hosts: iteravel de triplas (esquema, host, porta) vindo do plano fixado (plan_hosts). None/vazio => nenhuma conexao e aberta (falha fechada).
+        commit 14 (W-10): par (host, porta) sem esquema nao e aceito (PARAR)."""
         self.timeout = timeout; self.pause = pause; self.requests = 0
-        self.allowed = frozenset((str(h).lower(), int(pt)) for h, pt in (allowed_hosts or ()))
+        al = set()
+        for e in (allowed_hosts or ()):
+            if not (isinstance(e, tuple) and len(e) == 3 and e[0] in ('http', 'https')): raise Parar('lista de hosts permitidos tem de ser de triplas (esquema, host, porta) (commit 14, W-10): %r' % (e,))
+            al.add((e[0], str(e[1]).lower(), int(e[2])))
+        self.allowed = frozenset(al)
 
     def check_host(self, u):
-        ep = endpoint_of(u)
+        ep = endpoint3_of(u)
         if not self.allowed: raise Parar('sem lista de hosts permitidos (a do plano fixado): nenhuma conexao e aberta (commit 13)')
         if ep not in self.allowed:
-            raise Parar('host %s:%d fora da lista de hosts permitidos (so os do plano fixado: %s) (commit 13)' % (ep[0], ep[1], ', '.join('%s:%d' % h for h in sorted(self.allowed))))
-        return ep
+            raise Parar('host %s fora da lista de hosts permitidos (so os do plano fixado: %s) (commit 13/14)' % (fmt_ep(ep), ', '.join(fmt_ep(h) for h in sorted(self.allowed))))
+        return ep[1], ep[2]
 
     def refuse_redirect(self, url, status, hdrs):
         """3xx nunca e seguido. Se o Location aponta para fora da lista de hosts permitidos, a mensagem diz isso (so o host, nunca a URL inteira)."""
         if not 300 <= status < 400: return
         loc = hdrs.get('location', '')
-        try: tgt = endpoint_of(urllib.parse.urljoin(url, loc)) if loc else None
-        except Parar: tgt = None
+        try: tgt = endpoint3_of(urllib.parse.urljoin(url, loc)) if loc else None
+        except (Parar, ValueError): tgt = None          # commit 14 (V-3): Location malformado (ex.: 'http://[bad') => PARAR limpo, nunca traceback
         if tgt is None or tgt not in self.allowed:
-            raise Parar('redirecionamento %d para host fora da lista de hosts permitidos (%s): nunca seguido (commit 13)' % (status, '%s:%d' % tgt if tgt else 'destino ilegivel'))
+            raise Parar('redirecionamento %d para host fora da lista de hosts permitidos (%s): nunca seguido (commit 13)' % (status, '%s:%d' % tgt[1:] if tgt else 'destino ilegivel'))
         raise Parar('redirecionamento %d nunca e seguido (commit 13)' % status)
 
     def _conn(self, u):
@@ -314,8 +341,11 @@ class Net(object):
 
 # ---------------------------------------------------------------- portoes
 def read_notes(root):
+    """commit 14: lido SEM traducao de fim de linha (newline=''), para que um CR no fim de uma linha AUDITADO fique visivel e a linha nao case o formato exato."""
     p = os.path.join(root, 'NOTES.md')
-    return read_text(p) if os.path.exists(p) else ''
+    if not os.path.exists(p): return ''
+    with open(p, encoding='utf-8', newline='') as f:
+        return f.read()
 
 def fetch_gate(root, notes):
     """Commit 12: o script SO roda com o seu proprio sha ATUAL (a mesma ideia do adaptador, S-1). O sha do script em execucao E o da copia
@@ -343,66 +373,114 @@ def fetch_gate(root, notes):
             if sha != cur[-1] and sha not in revoked: bad.append('%s com sha256 %s... != %s do NOTES.md (%s...): so o script atual passa' % (label, sha[:12], FETCH_CURRENT_TAG, cur[-1][:12]))
     return bad
 
+PINNED_TAGS = {'data/blc1/blc1_fetch_plan.tsv': 'PLANO_ATUAL', 'data/blc1/header_reference.tsv': 'HEADER_REF_ATUAL'}   # commit 14 (W-4)
+
+def pinned_current(notes, tag):
+    """commit 14 (W-4 da Voynich): a ULTIMA linha valida '<TAG>: sha256=<64 hex>' do NOTES: linha inteira, coluna 0, viva (fora de bloco de codigo e de comentario HTML;
+    citacao '>' e linha recuada nao comecam com o rotulo e nao contam). Linha na coluna 0 com o rotulo e outro formato => problema (PARAR). Devolve (sha ou None, problemas)."""
+    cur = []; bad = []
+    for line in notes_live_lines(notes):
+        if not line.startswith(tag + ':'): continue
+        m = re.fullmatch(r'%s: sha256=([0-9a-f]{64})' % tag, line)
+        if m: cur.append(m.group(1))
+        else: bad.append('linha %s ilegivel no NOTES.md (formato: "%s: sha256=<64 hex>")' % (tag, tag))
+    return (cur[-1] if cur else None), bad
+
+def pinned_problems(notes, rel, sha):
+    """problemas do arquivo `rel` (com sha256 `sha`) contra a sua linha *_ATUAL (lista vazia = ok)."""
+    tag = PINNED_TAGS[rel]; cur, bad = pinned_current(notes, tag)
+    if bad: return ['%s: %s (commit 14, W-4)' % (rel, b) for b in bad]
+    if cur is None: return ['%s: NOTES.md sem a linha %s (commit 14, W-4)' % (rel, tag)]
+    if sha != cur: return ['%s com sha256 %s... != %s do NOTES.md (%s...): so o atual passa (commit 14, W-4)' % (rel, sha[:12], tag, cur[:12])]
+    return []
+
 def check_registered(root, what=('data/blc1/header_reference.tsv', 'data/blc1/blc1_fetch_plan.tsv', 'src/blc1_fetch.py')):
-    """9d.3 e Adendo 9: shas registrados no NOTES.md antes de qualquer leitura (e, commit 12, o script so passa se for o ATUAL e nao revogado).
-    Devolve lista de faltas."""
+    """9d.3 e Adendo 9: shas registrados no NOTES.md antes de qualquer leitura (e, commit 12, o script so passa se for o ATUAL e nao revogado; commit 14, W-4, o plano e a
+    header_reference so passam se forem os da ULTIMA linha PLANO_ATUAL / HEADER_REF_ATUAL, e nao "o sha em qualquer lugar do NOTES"). Devolve lista de faltas."""
     notes = read_notes(root); falta = []
     for w in what:
         p = os.path.join(root, w)
         if not os.path.exists(p): falta.append(w + ' (inexistente)'); continue
+        if w in PINNED_TAGS: falta.extend(pinned_problems(notes, w, sha256_file(p))); continue
         if sha256_file(p) not in notes: falta.append(w + ' (sha256 nao registrado em NOTES.md)')
         if w == FETCH_SCRIPT: falta.extend('%s: %s (commit 12)' % (w, x) for x in fetch_gate(root, notes))
     return falta
 
-def audit_gate(root):
-    """9d.7: AUDITADO de Kryptos E de Voynich citando o sha256 do PREREG.md completo atual. Devolve (ok, motivo)."""
-    pre = sha256_file(os.path.join(root, 'PREREG.md'))
-    found = {}
-    for line in read_notes(root).splitlines():
-        m = re.search(r'AUDITADO:\s*(?:Elyra\s+)?(Kryptos|Voynich)\b', line)
-        if m and pre in line:
-            found[m.group(1)] = True
-    miss = [n for n in ('Kryptos', 'Voynich') if n not in found]
-    if miss: return False, 'faltam registros AUDITADO (com o sha256 do PREREG.md completo %s...) de: %s' % (pre[:8], ', '.join(miss))
-    return True, 'ok'
+# commit 14 (V-1 da Kryptos, N2 da Firefly): o formato EXATO da linha AUDITADO. E o formato do 9d.7 ("AUDITADO: <nome>, <data/hora>, PREREG.md sha256 <64 hex>"), com a
+# data/hora em UTC com Z e, depois, os shas do adendo em vigor e deste script, cada um com o seu rotulo. A linha inteira tem de casar (re.fullmatch, coluna 0, nada antes nem depois;
+# so um '- ' de item de lista e aceito antes do AUDITADO, como nas outras linhas do NOTES e no checklist da Voynich).
+AUDITADO_RE = re.compile(r'(?:- )?AUDITADO: (?:Elyra )?(Kryptos|Voynich), (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?Z), PREREG\.md sha256 ([0-9a-f]{64}), '
+                         r'ADENDO_9f_BLC1\.md sha256 ([0-9a-f]{64}), src/blc1_fetch\.py sha256 ([0-9a-f]{64})')
+AUDITADO_FORMAT = '[- ]AUDITADO: <Kryptos|Voynich>, <AAAA-MM-DDTHH:MM:SSZ>, PREREG.md sha256 <64 hex>, ADENDO_9f_BLC1.md sha256 <64 hex>, src/blc1_fetch.py sha256 <64 hex>'
+_FENCE_RE = re.compile(r'^ {0,3}(`{3,}|~{3,})')
+
+def notes_live_lines(notes):
+    """commit 14 (V-1): as linhas do NOTES que estao FORA de bloco de codigo cercado (``` ou ~~~, fecha com a mesma marca de comprimento >= o da abertura) e FORA de comentario
+    HTML (<!-- ... -->, inclusive de varias linhas). Uma linha que abre, fecha ou contem um comentario tambem nao vale (nao e uma linha limpa). Bloco sem fechamento ate o fim do
+    arquivo: tudo depois da abertura fica de fora (falha fechada). Separa so por '\n': uma linha com CR no fim nao casa o formato exato."""
+    out = []; fence = None; in_comment = False
+    for line in notes.split('\n'):
+        if fence is not None:
+            m = _FENCE_RE.match(line)
+            if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence) and not line[m.end():].strip(): fence = None
+            continue
+        if in_comment:
+            if '-->' in line: in_comment = line.rfind('<!--') > line.rfind('-->')
+            continue
+        m = _FENCE_RE.match(line)
+        if m: fence = m.group(1); continue
+        if '<!--' in line:
+            in_comment = line.rfind('<!--') > line.rfind('-->'); continue
+        out.append(line)
+    return out
+
+def audited_records(root):
+    """{nome: [(utc, pre, adendo, script), ...]} das linhas AUDITADO validas (formato exato, linha viva). A mesma auditora duas vezes conta como UMA auditora."""
+    rec = {}
+    for line in notes_live_lines(read_notes(root)):
+        m = AUDITADO_RE.fullmatch(line)
+        if not m: continue
+        try: parse_utc(m.group(2))
+        except (ValueError, Parar): continue
+        rec.setdefault(m.group(1), []).append(m.group(3, 4, 5))
+    return rec
 
 ADDENDUM_IN_FORCE = 'prereg_addenda/ADENDO_9f_BLC1.md'     # commit 13 (U-2): o ULTIMO adendo em vigor (fora do PREREG.md); um adendo mais novo na pasta => PARAR ate o script ser atualizado
-ADDENDUM_RE = re.compile(r'^ADENDO_9([a-z]?)_BLC1\.md$')
+KNOWN_ADDENDA = ('ADENDO_9_BLC1.md', 'ADENDO_9b_BLC1.md', 'ADENDO_9c_BLC1.md', 'ADENDO_9d_BLC1.md', 'ADENDO_9e_BLC1.md', 'ADENDO_9f_BLC1.md')   # grafia exata
+ADDENDUM_ANY_RE = re.compile(r'^adendo', re.I)
 
-def latest_addendum(root):
-    """o ultimo adendo do 9 na pasta prereg_addenda (ordem: 9 < 9b < 9c < ...). Devolve o caminho relativo ou None."""
+def unknown_addenda(root):
+    """commit 14 (V-2, N3): todo arquivo de prereg_addenda cujo nome comeca com 'adendo' (sem diferenciar maiusculas) e nao e um dos KNOWN_ADDENDA, na grafia exata, e um
+    adendo que este script nao conhece (9g, 9G, 9f2, 10_..., ou ate um '9a' estranho): fecha o portao. Devolve a lista ordenada (vazia = ok)."""
     d = os.path.join(root, 'prereg_addenda')
-    names = sorted((m.group(1), n) for n in (os.listdir(d) if os.path.isdir(d) else []) for m in [ADDENDUM_RE.match(n)] if m)
-    return 'prereg_addenda/' + names[-1][1] if names else None
+    return sorted(n for n in (os.listdir(d) if os.path.isdir(d) else []) if ADDENDUM_ANY_RE.match(n) and n not in KNOWN_ADDENDA)
 
 def audit_gate_strict(root):
-    """Commit 13 (U-2 da reauditoria da Kryptos ao commit 12). O audit_gate (9d.7) so confere o sha do PREREG.md, e o Adendo 9f e o script novo ficam FORA do PREREG.md; entao as linhas
-    AUDITADO do 9e continuavam abrindo o portao. Aqui, para canary e phase2: Kryptos E Voynich, cada uma com UMA linha AUDITADO que cite JUNTOS (1) o sha256 do PREREG.md completo,
-    (2) o sha256 do ultimo adendo em vigor (ADDENDUM_IN_FORCE) e (3) o sha256 do blc1_fetch.py EM EXECUCAO (que o fetch_gate ja exige igual ao da copia do repositorio e ao BLC1_FETCH_ATUAL).
-    Uma linha com outro sha de script (ou so com o PREREG, como as do 9e) nao conta. Devolve (ok, motivo)."""
-    last = latest_addendum(root)
-    if last != ADDENDUM_IN_FORCE:
-        return False, 'ultimo adendo da pasta (%s) != o adendo em vigor do script (%s): atualizar o script e a auditoria' % (last, ADDENDUM_IN_FORCE)
+    """Commit 13 (U-2) + commit 14 (V-1, V-2, V-5). O UNICO portao AUDITADO de toda leitura (phase1, canary, phase2): Kryptos E Voynich, cada uma com ao menos UMA linha no formato
+    exato AUDITADO_RE, viva (fora de codigo/comentario), que cite (1) o sha256 do PREREG.md completo, (2) o do ADENDO_9f_BLC1.md e (3) o do blc1_fetch.py EM EXECUCAO. Linha com
+    outro sha (o dd59f1e3 do commit 13, o 82692f06 do commit 12, PREREG/9f errado) nao conta; as linhas do 9e (so o PREREG) nao contam. Devolve (ok, motivo)."""
+    extra = unknown_addenda(root)
+    if extra:
+        return False, 'adendo(s) novo(s) ou desconhecido(s) em prereg_addenda (%s): este script so conhece ate o %s; atualizar o script e a auditoria (commit 14)' % (', '.join(extra), os.path.basename(ADDENDUM_IN_FORCE))
     ap = os.path.join(root, ADDENDUM_IN_FORCE)
     if not os.path.exists(ap): return False, 'adendo em vigor ausente: ' + ADDENDUM_IN_FORCE
     pre, add, me = sha256_file(os.path.join(root, 'PREREG.md')), sha256_file(ap), sha256_file(os.path.abspath(__file__))
-    found = {}
-    for line in read_notes(root).splitlines():
-        m = re.search(r'AUDITADO:\s*(?:Elyra\s+)?(Kryptos|Voynich)\b', line)
-        if m and pre in line and add in line and me in line: found[m.group(1)] = True
+    rec = audited_records(root)
+    found = {n for n, rs in rec.items() if any(r == (pre, add, me) for r in rs)}
     miss = [n for n in ('Kryptos', 'Voynich') if n not in found]
     if miss:
-        return False, ('faltam registros AUDITADO de: %s, cada um citando JUNTOS o sha256 do PREREG.md (%s...), do %s (%s...) e deste blc1_fetch.py (%s...) (commit 13, U-2)'
-                       % (', '.join(miss), pre[:8], os.path.basename(ADDENDUM_IN_FORCE), add[:8], me[:8]))
+        return False, ('faltam linhas AUDITADO validas de: %s (linha inteira, coluna 0, fora de bloco de codigo e de comentario, no formato "%s", citando o PREREG.md %s..., o %s %s... '
+                       'e este blc1_fetch.py %s...) (commit 14)' % (', '.join(miss), AUDITADO_FORMAT, pre[:8], os.path.basename(ADDENDUM_IN_FORCE), add[:8], me[:8]))
     return True, 'ok'
 
-def need_audit_gate(args, root, strict=False):
-    if not args.audited: raise Parar('leitura de bytes espectrais exige --audited')
-    ok, why = audit_gate(root)
+# commit 14: o portao antigo do 9d.7 (audit_gate, so o PREREG) foi REMOVIDO; o adaptador importa audit_gate_strict (W-2b). Um adaptador antigo que importe
+# audit_gate falha no import (falha fechada).
+
+def need_audit_gate(args, root):
+    """commit 14 (V-5): phase1, canary e phase2 passam TODAS pelo mesmo portao: --audited, portao estrito e registros previos (9d.3 + script ATUAL)."""
+    if not args.audited: raise Parar('leitura do servidor de dados exige --audited')
+    ok, why = audit_gate_strict(root)
     if not ok: raise Parar('portao de auditoria fechado: ' + why)
-    if strict:
-        ok, why = audit_gate_strict(root)
-        if not ok: raise Parar('portao de auditoria fechado: ' + why)
     f = check_registered(root)
     if f: raise Parar('registro previo ausente: ' + '; '.join(f))
 
@@ -665,19 +743,21 @@ def invalidate_canary(root):
             raise Parar('nao consegui invalidar o canary.json anterior (rename e sobrescrita falharam): nada e lido')
 
 def phase_canary(args, root, net):
-    # commit 13 (B3): o canary.json ANTERIOR e invalidado ANTES de qualquer outra coisa (inclusive antes dos portoes); um canary.json ok=false/'in_progress' o substitui; em QUALQUER
+    # commit 13 (B3): o canary.json ANTERIOR e invalidado antes de qualquer leitura (commit 14: depois dos portoes); um canary.json ok=false/'in_progress' o substitui; em QUALQUER
     # excecao (Parar, OSError/disco cheio, Ctrl-C...) o arquivo termina ok=false. So o ultimo save, depois dos dois arquivos conferidos, grava ok=true (e atomico).
     res = dict(utc=utc_z(), route_label=args.route_label, method='range', deviation_id=DEVIATION_ID, chunk=CHUNK, script_sha256=sha256_file(os.path.abspath(__file__)),
                state='in_progress', ok=False, results=[])
     def save(): write_json_atomic(canary_path(root), res)
+    # commit 14 (N4): TODOS os portoes e checagens locais ANTES de mexer no canary.json. Se algum fecha, nada e lido e o canary.json (se existir) fica como estava: nenhum
+    # canario novo foi tentado, e a fase 2 exige o mesmo portao estrito. So depois o anterior vai de lado e o 'in_progress' (ok=false) o substitui.
+    need_audit_gate(args, root)                          # commit 13/14: AUDITADO estrito (PREREG + adendo em vigor + ESTE script), --audited e registros previos
+    check_canaries_fixed(load_plan(root))
+    md5s = load_md5(root)
+    plan = [r for r in load_plan(root) if r['role'] in CANARY_ROLES]
+    check_disk(args.rawdir, reduced_dir(args, root))
     invalidate_canary(root)
     save()
     try:
-        need_audit_gate(args, root, strict=True)             # commit 13 (U-2): AUDITADO que cite PREREG + adendo em vigor + ESTE script
-        check_canaries_fixed(load_plan(root))
-        md5s = load_md5(root)
-        plan = [r for r in load_plan(root) if r['role'] in CANARY_ROLES]
-        check_disk(args.rawdir, reduced_dir(args, root))
         for r in plan:
             if r['url'] not in md5s:
                 res['results'].append(dict(stem=stem_of(r), result='falha', reason='sem md5 reconciliado (9e)')); raise Parar('sem md5 reconciliado (9e) para ' + stem_of(r))
@@ -699,6 +779,11 @@ def canary_valid(root, route_label):
     if not os.path.exists(p): raise Parar('canario (fase 0) nao executado')
     try: c = load_json(p)
     except ValueError: raise Parar('canary.json ilegivel: repetir o canario')
+    need = dict(ok=bool, state=str, script_sha256=str, utc=str, route_label=str, method=str, deviation_id=str, results=list)     # commit 14 (V-4): campo faltando ou do tipo errado => PARAR
+    if isinstance(c, dict):
+        bad = sorted(k for k, t in need.items() if not isinstance(c.get(k), t))
+        if bad or not all(isinstance(x, dict) for x in c['results']):
+            raise Parar('canary.json sem campo(s) ou com tipo errado (%s): repetir o canario (commit 14, V-4)' % (', '.join(bad) or 'results'))
     if not isinstance(c, dict) or c.get('ok') is not True: raise Parar('canario falhou ou nao terminou (ok != true; estado %r)' % (c.get('state') if isinstance(c, dict) else None))
     mine = sha256_file(os.path.abspath(__file__))
     if c.get('state') != 'completo': raise Parar('canario sem state=completo (%r): repetir' % c.get('state'))
@@ -709,7 +794,8 @@ def canary_valid(root, route_label):
        not all(x.get('mode') == 'range' and x.get('result') == 'ok' and x.get('md5_ok') is True and x.get('full_get') is False and x.get('md5_expected')
                and x.get('md5_expected') == x.get('md5_obtained') and x.get('blocks') == x.get('blocks_expected') for x in rs):
         raise Parar('canario sem method=range / deviation_id %s / md5 conferido nos dois arquivos (feito por script anterior ao commit 12?): repetir (9c.2, Adendo 9f)' % DEVIATION_ID)
-    age = (now_utc() - parse_utc(c['utc'])).total_seconds() / 3600
+    try: age = (now_utc() - parse_utc(c['utc'])).total_seconds() / 3600
+    except ValueError: raise Parar('canary.json com utc ilegivel (%r): repetir o canario (commit 14, V-4)' % c['utc'])
     if age > CANARY_MAX_AGE_H: raise Parar('canario com %.1f h (> %d h): repetir (9c.2)' % (age, CANARY_MAX_AGE_H))
     if c['route_label'] != route_label: raise Parar('rota diferente do canario (%r != %r): repetir (9c.2)' % (c['route_label'], route_label))
     return c
@@ -748,7 +834,7 @@ P1_COLS = ['role', 'stem', 'status', 'head_status', 'content_length', 'cl_ok', '
            'center_MHz', 'hdr_errors', 'windows(ch_c,lo,first_offset,stride,length)', 'n_int']
 
 def phase1(args, root, net):
-    need_audit_gate(args, root)           # 9e.5: fase 1 tambem atras do portao AUDITADO
+    need_audit_gate(args, root)           # 9e.5 + commit 14 (V-5): fase 1 atras do MESMO portao estrito do canario e da fase 2
     falta = check_registered(root)
     if falta: raise Parar('registro previo ausente: ' + '; '.join(falta))
     plan = load_plan(root); ref = load_ref(root)
@@ -768,7 +854,7 @@ def phase1(args, root, net):
             if cl != size or cl != int(rf['size_bytes']): row['status'] = 'PARAR'; out.append(row); raise Parar('Content-Length %d != esperado %d em %s (9b.3a)' % (cl, size, stem))
             hl = int(r['hdr_len_expected'])
             try:
-                body, total = net.range_get(r['url'], 0, hl - 1)       # so os bytes do cabecalho: nenhum byte espectral
+                body, total = net.range_get(r['url'], 0, hl - 1, expected_total=size)       # so os bytes do cabecalho; commit 14 (N1): total do Content-Range = tamanho esperado
             except Parar as ex:
                 row['status'] = 'PARAR'; row['range206'] = 0; out.append(row); raise
             row['range206'] = 1
@@ -801,14 +887,64 @@ def phase1(args, root, net):
             f.write('# fase 1 (HEAD + 206 + cabecalho) gerada em %s; nenhum byte espectral lido; parada: %s\n' % (utc_z(), stop or 'nao'))
             w = csv.DictWriter(f, fieldnames=P1_COLS, delimiter='\t', lineterminator='\n'); w.writeheader(); [w.writerow(x) for x in out]
     if stop: raise Parar(stop)
-    print('fase 1 OK: %d arquivos; relatorio em runs/blc1/phase1_report.tsv' % len(out))
+    b = dict(utc=utc_z(), report='runs/blc1/phase1_report.tsv', report_sha256=sha256_file(p), script_sha256=sha256_file(os.path.abspath(__file__)),
+             plan_sha256=sha256_file(os.path.join(root, 'data', 'blc1', 'blc1_fetch_plan.tsv')), header_ref_sha256=sha256_file(os.path.join(root, 'data', 'blc1', 'header_reference.tsv')), n_files=len(out))
+    write_json_atomic(phase1_binding_path(root), b)                                   # commit 14 (W-5): amarra o relatorio a este script, ao plano e a referencia
+    log_append(os.path.join(args.logdir, PHASE1_BINDING_LOG), json.dumps(b, sort_keys=True))
+    print('fase 1 OK: %d arquivos; relatorio em runs/blc1/phase1_report.tsv (sha256 %s..., amarrado em runs/blc1/phase1_binding.json)' % (len(out), b['report_sha256'][:12]))
+
+PHASE1_BINDING_LOG = 'blc1_phase1_binding.log'    # commit 14 (W-5): log so de acrescimo (em --logdir) com cada amarracao gravada pela fase 1
+P1_WINCOL = 'windows(ch_c,lo,first_offset,stride,length)'
+
+def phase1_binding_path(root):
+    return os.path.join(root, 'runs', 'blc1', 'phase1_binding.json')
 
 def load_phase1(root):
+    """commit 14 (W-5 da Voynich): o relatorio da fase 1 so vale se o sha256 dele for o do phase1_binding.json gravado pela fase 1 DESTE script, com o plano e a
+    header_reference de agora. Limite: o binding e um arquivo local, sem assinatura; a defesa real e o recalculo dos offsets em phase2_requests."""
     p = os.path.join(root, 'runs', 'blc1', 'phase1_report.tsv')
     if not os.path.exists(p): raise Parar('fase 1 nao executada')
+    bp = phase1_binding_path(root)
+    if not os.path.exists(bp): raise Parar('fase 1 sem amarracao (runs/blc1/phase1_binding.json): rode a fase 1 com este script (commit 14, W-5)')
+    try: b = load_json(bp)
+    except ValueError: raise Parar('phase1_binding.json ilegivel: repetir a fase 1 (commit 14, W-5)')
+    keys = ('report_sha256', 'script_sha256', 'plan_sha256', 'header_ref_sha256')
+    if not isinstance(b, dict) or not all(isinstance(b.get(k), str) for k in keys): raise Parar('phase1_binding.json sem campos: repetir a fase 1 (commit 14, W-5)')
+    now = dict(report_sha256=sha256_file(p), script_sha256=sha256_file(os.path.abspath(__file__)), plan_sha256=sha256_file(os.path.join(root, 'data', 'blc1', 'blc1_fetch_plan.tsv')),
+               header_ref_sha256=sha256_file(os.path.join(root, 'data', 'blc1', 'header_reference.tsv')))
+    bad = [k for k in keys if b[k] != now[k]]
+    if bad: raise Parar('relatorio da fase 1 nao amarrado (%s diferente do phase1_binding.json): repetir a fase 1 com este script (commit 14, W-5)' % ', '.join(bad))
     txt = read_text(p)
     if 'parada: nao' not in txt.splitlines()[0]: raise Parar('fase 1 terminou com PARAR')
     return {r['stem']: r for r in read_tsv(p)}
+
+def phase2_requests(root, rows, p1):
+    """commit 14 (W-5): os pedidos da fase 2 sao RECALCULADOS de forma deterministica a partir do plano (janelas, n_int, hdr_len), da header_reference (compare_header)
+    e do cabecalho que a fase 1 leu (colunas do relatorio); a coluna de janelas do relatorio tem de ser IGUAL a recalculada. Devolve {stem: [(tag, first, stride, length, n_int)]}."""
+    ref = load_ref(root); out = {}
+    for r in rows:
+        stem = stem_of(r); row = p1.get(stem)
+        if row is None: raise Parar('arquivo fora da fase 1: ' + stem)
+        if row.get('status') != 'ok': raise Parar('fase 1 sem status ok para %s (commit 14, W-5)' % stem)
+        try:
+            hd = dict(nchans=int(row['nchans']), nbits=int(row['nbits']), nifs=int(row['nifs']), fch1=float(row['fch1']), foff=float(row['foff']),
+                      tsamp=float(row['tsamp']), tstart=float(row['tstart']))
+            hlen = int(row['hdr_len']); nint = int(r['n_int'])
+            rf = ref[(r['band'], r['utc_start'])]
+        except (KeyError, ValueError, TypeError) as ex:
+            raise Parar('relatorio da fase 1 ilegivel para %s (%s) (commit 14, W-5)' % (stem, ex.__class__.__name__))
+        err = compare_header(hd, hlen, rf, r['hdr_len_expected'])
+        if err: raise Parar('cabecalho do relatorio da fase 1 diverge da referencia em %s: %s (commit 14, W-5)' % (stem, '; '.join(err)))
+        if str(row.get('n_int')) != str(nint): raise Parar('n_int do relatorio (%s) != plano (%d) em %s (commit 14, W-5)' % (row.get('n_int'), nint, stem))
+        fields = []; wins = []
+        for tag, fc, nw in parse_windows(r['windows']):
+            w = window_offsets(hd, hlen, fc, nw)
+            fields.append('%s:%s' % (tag, ('%d,%d,%d,%d,%d' % (w['ch_c'], w['lo'], w['first'], w['stride'], w['length'])) if w['status'] == 'ok' else 'indeterminado_borda'))
+            if w['status'] == 'ok': wins.append((tag, w['first'], w['stride'], w['length'], nint))
+        if ' '.join(fields) != row.get(P1_WINCOL, ''):
+            raise Parar('janelas do relatorio da fase 1 != recalculadas do plano e do cabecalho em %s (commit 14, W-5)' % stem)
+        out[stem] = wins
+    return out
 
 # ---------------------------------------------------------------- fase 2
 def recheck_header_reference(root):
@@ -850,7 +986,7 @@ def recheck_header_reference(root):
     return unverifiable
 
 def phase2(args, root, net):
-    need_audit_gate(args, root, strict=True)             # commit 13 (U-2)
+    need_audit_gate(args, root)                          # commit 13 (U-2) / 14
     unverifiable = recheck_header_reference(root)
     canary_valid(root, args.route_label)
     p1 = load_phase1(root); plan = load_plan(root)
@@ -860,24 +996,23 @@ def phase2(args, root, net):
     skipped_unref = [stem_of(r) for r in rows if (r['band'], r['utc_start']) in unverifiable]
     rows = [r for r in rows if (r['band'], r['utc_start']) not in unverifiable]
     if skipped_unref: print('referencia nao verificavel (9e Q1): NAO lidos na fase 2:', ', '.join(skipped_unref))
+    reqs = phase2_requests(root, rows, p1)                       # commit 14 (W-5): recalculados; nada e pedido fora deles
+    allowed = {stem: {(first + i * stride, length) for _t, first, stride, length, n in ws for i in range(n)} for stem, ws in reqs.items()}
     n_slices = 0
     for r in rows:
         stem = stem_of(r)
-        if stem not in p1: raise Parar('arquivo fora da fase 1: ' + stem)
         check_disk(args.rawdir, reduced_dir(args, root))
         logp = os.path.join(args.logdir, 'raw_buffers_blc1_%s.sha256' % stem)
         done = set()
         if os.path.exists(logp):
             for l in read_text(logp).splitlines(): done.add(l.split()[1]) if len(l.split()) >= 2 else None
-        for fld in p1[stem]['windows(ch_c,lo,first_offset,stride,length)'].split():
-            tag, vals = fld.split(':', 1)
-            if vals == 'indeterminado_borda': continue
-            ch_c, lo, first, stride, length = [int(x) for x in vals.split(',')]
-            for i in range(int(r['n_int'])):
+        for tag, first, stride, length, nint in reqs[stem]:
+            for i in range(nint):
                 rel = '%s/%s/int_%04d.bin' % (stem, tag, i)
                 path = os.path.join(args.rawdir, rel)
                 if rel in done and os.path.exists(path): continue
                 off = first + i * stride
+                if (off, length) not in allowed[stem]: raise Parar('pedido %d+%d fora dos recalculados para %s (commit 14, W-5)' % (off, length, stem))
                 a, _ = net.range_get(r['url'], off, off + length - 1, expected_total=int(r['expected_size']))
                 b, _ = net.range_get(r['url'], off, off + length - 1, expected_total=int(r['expected_size']))           # segunda leitura, conexao nova (9b.3 c)
                 sa, sb = hashlib.sha256(a).hexdigest(), hashlib.sha256(b).hexdigest()
@@ -986,13 +1121,14 @@ def dry_run(args, root):
         by.setdefault(r['role'], [0, 0]); by[r['role']][0] += 1; by[r['role']][1] += b
     for k, (n, b) in sorted(by.items()): print('  fase 2 %-22s %3d arquivos  %.3f GB/passada' % (k, n, b / 1e9))
     print('  fase 2 total: %d arquivos, %.3f GB por passada, %.3f GB com a leitura dupla, %d requisicoes Range' % (len(rows), tot / 1e9, 2 * tot / 1e9, reqs))
-    print('  portoes: AUDITADO (Kryptos e Voynich, sha256 do PREREG.md completo): %s' % audit_gate(root)[1])
-    print('  portao ESTRITO de canary e phase2 (commit 13, U-2: AUDITADO que cite juntos o PREREG.md, o %s e ESTE script): %s' % (os.path.basename(ADDENDUM_IN_FORCE), audit_gate_strict(root)[1]))
+    print('  portao ESTRITO de phase1, canary e phase2 (commit 14: linha AUDITADO inteira, coluna 0, fora de codigo/comentario, de Kryptos E Voynich, citando o PREREG.md, o %s e ESTE script): %s'
+          % (os.path.basename(ADDENDUM_IN_FORCE), audit_gate_strict(root)[1]))
+    print('  formato exato da linha AUDITADO: %s  (texto sem autenticacao: vale pelo NOTES so de acrescimo e pelo portao da Firefly, nao por criptografia)' % AUDITADO_FORMAT)
     print('  registros previos faltando em NOTES.md: %s' % (check_registered(root) or 'nenhum'))
     hosts = plan_hosts(plan)
     nhttp = sum(1 for r in plan if r.get('url', '').startswith('http://')); nhttps = sum(1 for r in plan if r.get('url', '').startswith('https://'))
     print('  URLs do plano: %d http, %d https. %s' % (nhttp, nhttps, 'ATENCAO (U-5): as de dados sao http puro, o TLS NAO protege o caminho; a defesa e o md5 (mesma origem, 9e.6/9f.4) e a leitura dupla das fatias.' if nhttp else 'TLS verificado em todas.'))
-    print('  hosts permitidos (so os do plano fixado; qualquer outro, ou redirecionamento para fora => PARAR): %s' % (', '.join('%s:%d' % h for h in sorted(hosts)) or 'nenhum'))
+    print('  hosts permitidos (so os do plano fixado, com esquema; qualquer outro, ou redirecionamento para fora => PARAR): %s' % (', '.join(fmt_ep(h) for h in sorted(hosts)) or 'nenhum'))
     bad = fetch_gate(root, read_notes(root))
     print('  portao do script (BLC1_FETCH_ATUAL e revogados; commit 13: falha o --dry-run): %s' % ('; '.join(bad) or 'ok'))
     if bad: raise Parar('--dry-run: o script nao pode rodar (revogado ou diferente do BLC1_FETCH_ATUAL do NOTES): ' + '; '.join(bad))

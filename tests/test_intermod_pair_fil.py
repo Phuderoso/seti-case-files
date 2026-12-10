@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Testes de src/intermod_pair_fil.py com espectros SINTETICOS (seed 20261209; numpy e, se disponivel, setigen). Nenhum dado de BLC1."""
-import importlib.util, json, os, sys, tempfile, unittest
+import gc, importlib.util, json, os, sys, tempfile, unittest, warnings
 import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, os.path.join(HERE, '..', 'src'))
 import intermod_pair_fil as I
@@ -19,10 +19,19 @@ def noise(seed=SEED):
 def add_carrier(spec, f, level=2e5):
     i = int(round((f - FCH1) / FOFF)); spec[i] += level; return i
 
+class _SemVazamento(unittest.TestCase):
+    """commit 14 (N6 da Firefly): nenhum teste desta suite pode deixar arquivo aberto; os ResourceWarning sao gravados e conferidos no tearDown (como no _Base do test_blc1_fetch)."""
+    def setUp(self):
+        self._wctx = warnings.catch_warnings(record=True); self._wlog = self._wctx.__enter__(); warnings.simplefilter('always', ResourceWarning)
+    def tearDown(self):
+        gc.collect(); self._wctx.__exit__(None, None, None)
+        rw = ['%s:%s %s' % (os.path.basename(w.filename), w.lineno, w.message) for w in self._wlog if issubclass(w.category, ResourceWarning)]
+        self.assertEqual(rw, [], 'ResourceWarning (arquivo nao fechado)')
+
 def hdr():
     return dict(fch1=FCH1, foff=FOFF, nchans=NCH, nbits=32, nifs=1, tsamp=16.777216, tstart=58602.5)
 
-class T(unittest.TestCase):
+class T(_SemVazamento):
     def test_planted_intermod_detected_with_low_control_fraction(self):
         s = noise(); target = 982.0026
         i1 = add_carrier(s, 990.123456); f1 = FCH1 + FOFF * i1
@@ -62,10 +71,12 @@ class T(unittest.TestCase):
     def test_fil_roundtrip_and_rejects_multi_integration(self):
         s = noise(); h = dict(telescope_id=4, source_name='SYNTH', tstart=58602.5, tsamp=16.777216, fch1=FCH1, foff=FOFF, nchans=NCH, nbits=32, nifs=1)
         with tempfile.TemporaryDirectory() as d:
-            p = os.path.join(d, 'a.fil'); open(p, 'wb').write(B.build_sigproc(h) + s.tobytes())
+            p = os.path.join(d, 'a.fil')
+            with open(p, 'wb') as f: f.write(B.build_sigproc(h) + s.tobytes())          # commit 14 (N6): fechado
             hh, ss = I.read_fil_single(p); self.assertTrue(np.array_equal(ss, s))
             self.assertEqual(I.main([p, '--outdir', os.path.join(d, 'o')]), 0); self.assertTrue(os.path.exists(os.path.join(d, 'o', 'a.fil.json')))
-            p2 = os.path.join(d, 'b.fil'); open(p2, 'wb').write(B.build_sigproc(h) + s.tobytes() + s.tobytes())
+            p2 = os.path.join(d, 'b.fil')
+            with open(p2, 'wb') as f: f.write(B.build_sigproc(h) + s.tobytes() + s.tobytes())
             with self.assertRaises(SystemExit): I.read_fil_single(p2)
     @unittest.skipUnless(importlib.util.find_spec('setigen'), 'setigen ausente')
     def test_setigen_planted_carriers(self):

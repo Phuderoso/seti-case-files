@@ -1,14 +1,24 @@
 #!/usr/bin/env python3
 """Testes de src/cse_offcompleteness.py SOMENTE com dados sinteticos gerados pelo proprio script (nenhum dado de BLC1).
 Rodar com o venv que tem setigen 2.7.0 e turbo-seti 2.3.2."""
-import json, os, shutil, sys, tempfile, unittest
+import gc, json, os, shutil, sys, tempfile, unittest, warnings
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE); sys.path.insert(0, os.path.join(ROOT, 'src'))
 import cse_offcompleteness as C
 
 PUB = os.path.join(ROOT, 'data', 'blc1', 'blc1_published.tsv')
 
 
-class TCSE(unittest.TestCase):
+class _SemVazamento(unittest.TestCase):
+    """commit 14 (N6 da Firefly): nenhum teste desta suite pode deixar arquivo aberto; os ResourceWarning sao gravados e conferidos no tearDown (como no _Base do test_blc1_fetch)."""
+    def setUp(self):
+        self._wctx = warnings.catch_warnings(record=True); self._wlog = self._wctx.__enter__(); warnings.simplefilter('always', ResourceWarning)
+    def tearDown(self):
+        gc.collect(); self._wctx.__exit__(None, None, None)
+        rw = ['%s:%s %s' % (os.path.basename(w.filename), w.lineno, w.message) for w in self._wlog if issubclass(w.category, ResourceWarning)]
+        self.assertEqual(rw, [], 'ResourceWarning (arquivo nao fechado)')
+
+
+class TCSE(_SemVazamento):
     def test_constants_9d1(self):
         self.assertEqual(C.SEED_CSE, 20261209 + 24)
         self.assertEqual(C.N_CASES, 15)
@@ -34,7 +44,8 @@ class TCSE(unittest.TestCase):
         out = tempfile.mkdtemp()
         try:
             self.assertEqual(C.main(['--outdir', out, '--foff-sign', sign, '--cases', str(cases), '--published', PUB]), 0)
-            return json.load(open(os.path.join(out, 'cse_results_%s.json' % sign)))
+            with open(os.path.join(out, 'cse_results_%s.json' % sign), encoding='utf-8') as f:      # commit 14 (N6): fechado
+                return json.load(f)
         finally:
             shutil.rmtree(out)
 

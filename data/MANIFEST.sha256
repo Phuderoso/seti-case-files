@@ -868,3 +868,12 @@ a25beb3484e79d171611d9d9d4472addc54c861c1d8cc967b30b4f7267dee18c  src/cse_realda
 f338410f9a722de5e619e11743821cb3da5c8c342e7a26f538949ef5dcf679d1  tools/manifest_last_entry.awk  # commit 13: recusa linha com CR (T-3a)
 a80c86d942c03ab8b756c6f57e9e94e5af97ef85e17876529980161e432ce2e9  README.md  # commit 13: sha atual do blc1_fetch.py nas duas linhas da tabela (B1), limite do TLS e do md5 (U-5), auditoria do commit 13 pendente
 cd3471b6243252e21c0e821a075ad0639e23534abec6f32f9676d713eae0c97e  NOTES.md  # commit 13: secao Commit 13 (hosts permitidos, canario invalidado, dry-run fechado, U-1, U-2, U-5, T-2 a T-6, portao do adaptador x script revogado; sem AUDITADO; sem ADENDO_9g)
+de27615a8de219074416c0a48e0d40387719875bfce1e931917d76c66876f9b7  src/blc1_fetch.py  # commit 14: AUDITADO de linha inteira fora de codigo/comentario, fase 1 no portao estrito, adendo novo em qualquer grafia fecha, PLANO_ATUAL/HEADER_REF_ATUAL, fase 2 amarrada ao relatorio da fase 1, esquema na lista de hosts
+c9d18b918a0fe83ed70f87b4d4cbe15d13257384f245299144e5defe0c58ad53  src/cse_realdata_adapter.py  # commit 14: portao AUDITADO estrito (W-2b) e PLANO_ATUAL/HEADER_REF_ATUAL (W-4)
+91bd5c992549a778297e4991cbbca325840d6ef97ccfec9531187d233f3a9d49  tests/test_blc1_fetch.py  # commit 14: 112 testes sinteticos (+30: V-1..V-6, N1..N7, W-4, W-5, W-10)
+809c0e1bf3724ade8b91aef28f4acf77a8ff62a582cc14c1d35b1b1cf49e66f9  tests/test_cse_realdata_adapter.py  # commit 14: 38 testes sinteticos (+2: W-2b, W-4)
+f06fcd1cf63414f5808809ffb53b599116cda16570b176c1fedc5cf3c6e66134  tests/test_cse_offcompleteness.py  # commit 14: arquivo fechado e guarda de ResourceWarning (N6)
+375ad710395d03cf155bb019caa2f44abe51c73d517696b58820c91933a7188e  tests/test_intermod_pair_fil.py  # commit 14: arquivos fechados e guarda de ResourceWarning (N6)
+655147eed265eddbace4e1b48cbd0504396d57c8c240af1ca47f2880844e536b  tests/test_manifest_last_entry.py  # commit 14: arquivo fechado e guarda de ResourceWarning (N6)
+ac6cc9239f9d73ff71e2f91436f24828a4f356a2b76f0d99e6115d56c6e2519b  README.md  # commit 14: shas atuais (plano, referencia, intermod, build_blc1_plan, blc1_fetch), portao novo, patch do turbo-seti
+5b7fbc128b238101c9afa21763e23e98eb83ddecce32d344ff44c0e4683c3836  NOTES.md  # commit 14: secao Commit 14 (BLC1_FETCH_ATUAL, ADAPTADOR_ATUAL, PLANO_ATUAL, HEADER_REF_ATUAL, revogados)

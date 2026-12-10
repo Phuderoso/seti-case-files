@@ -51,6 +51,12 @@ Commit 13 (portao do script de leitura; NOTES, secao Commit 13):
   o portao do adaptador passa a recusar um src/blc1_fetch.py REVOGADO ou diferente da ultima linha BLC1_FETCH_ATUAL do NOTES (antes bastava o sha estar
         registrado em qualquer lugar do NOTES, e o da65decc... revogado passava)                                         -> check_gate() (usa blc1_fetch.fetch_gate)
 
+Commit 14 (W-2b e W-4 da auditoria da Voynich ao commit 13; NOTES, secao Commit 14):
+  o portao AUDITADO do adaptador e o MESMO portao estrito do blc1_fetch (audit_gate_strict: linha inteira no formato exato, fora de codigo/comentario, de Kryptos E
+        Voynich, citando o PREREG.md, o ADENDO_9f_BLC1.md e o blc1_fetch.py atuais; qualquer adendo novo fecha); antes era o do 9d.7 (so o PREREG), que as
+        linhas do 9e abriam                                                                                                -> check_gate() (usa blc1_fetch.audit_gate_strict)
+  plano e header_reference so passam se forem os da ULTIMA linha PLANO_ATUAL / HEADER_REF_ATUAL do NOTES (antes: sha em qualquer lugar) -> check_gate() (pinned_problems)
+
 Saidas (deterministicas; sem horario, sem caminho absoluto): <outdir>/cse_real_results.json, <outdir>/cse_real_cases.tsv e
 <outdir>/cse_real_outputs.sha256. As opcoes do operador vao, com horario UTC, para <outdir>/cse_real_operator_options.log (so acrescimo).
 Os .fil com injecao (derivados de dado bruto) ficam numa pasta de trabalho apagada no fim (9b.4: dado bruto nao e redistribuido).
@@ -64,8 +70,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 import cse_offcompleteness as C                                                    # noqa: E402  (funcoes e constantes do CSE, sem mudanca)
-from blc1_fetch import (Parar, build_sigproc, compare_header, audit_gate, read_notes, read_tsv,   # noqa: E402
-                        stem_of, parse_windows, sha256_file, fetch_gate)
+from blc1_fetch import (Parar, build_sigproc, compare_header, audit_gate_strict, read_notes, read_tsv,   # noqa: E402
+                        stem_of, parse_windows, sha256_file, fetch_gate, PINNED_TAGS, pinned_problems)
 
 SCRIPT = 'src/cse_realdata_adapter.py'
 WIN_TAG = 'W1'                                   # janela principal de 65 536 canais centrada em 982,0026 MHz (Adendo 9 item 3)
@@ -101,6 +107,7 @@ REVOKED_ADAPTER_SHA256 = {
     '5bec605e8e5c99fce145cf27c42f13e37fff3f93b530449293172de9f36bc46e': 'commit 9',
     '917afcaeba19029fcee17209dfb00b33f997c8e4f871e3272579531c54f2c33c': 'commit 10',
     'c2685921fbdea3d430fc19b900ad2bc6af1d6a142e33cf61676f9d5c07f37df3': 'commits 11 e 12: superseded by commit 13 (o portao passa a recusar blc1_fetch.py revogado)',
+    'a25beb3484e79d171611d9d9d4472addc54c861c1d8cc967b30b4f7267dee18c': 'commit 13: superseded by commit 14 (portao AUDITADO estrito do blc1_fetch; PLANO_ATUAL / HEADER_REF_ATUAL)',
 }
 ZERO_VAR_REL = 1e-6                              # R-5: desvio da integracao <= 1e-6 x mediana dos desvios das outras => PARAR
 SHIFT_RANGE_HZ = 500.0                           # R-2: distancia maxima (Hz) da borda da mascara de BLC1 para listar um hit deslocado
@@ -152,10 +159,10 @@ def adapter_gate(root, my_sha):
 
 
 def check_gate(root, extra_paths):
-    """9e.10 + 9d.7: AUDITADO de Kryptos e Voynich com o sha do PREREG.md atual; sha256 do adaptador (S-1: SO o atual, linha
+    """9e.10 + 9d.7, commit 14: portao AUDITADO ESTRITO (o mesmo do blc1_fetch: Kryptos e Voynich, PREREG + 9f + blc1_fetch atuais); sha256 do adaptador (S-1: SO o atual, linha
     ADAPTADOR_ATUAL), do CSE sintetico, do blc1_fetch, do plano, da header_reference e de cada entrada registrados no NOTES.md ANTES.
     Devolve {caminho_relativo: sha256}."""
-    ok, why = audit_gate(root)
+    ok, why = audit_gate_strict(root)                                                    # commit 14 (W-2b): o estrito, nao mais o do 9d.7
     if not ok: raise Parar('portao de auditoria fechado: ' + why)
     notes = read_notes(root); shas = {}; falta = []
     me = os.path.abspath(__file__)
@@ -164,6 +171,7 @@ def check_gate(root, extra_paths):
         if not os.path.exists(p): falta.append(rel + ' (inexistente)'); continue
         s = sha256_file(p); shas[rel] = s
         if rel == SCRIPT: adapter_gate(root, s); continue                                # S-1: sha atual, nao "qualquer um registrado"
+        if rel in PINNED_TAGS: falta.extend(pinned_problems(notes, rel, s)); continue    # commit 14 (W-4): PLANO_ATUAL / HEADER_REF_ATUAL, a ultima
         if s not in notes: falta.append(rel + ' (sha256 nao registrado em NOTES.md)')
         if rel == 'src/blc1_fetch.py':
             # commit 13: antes qualquer blc1_fetch.py com sha registrado em QUALQUER lugar do NOTES passava (inclusive o da65decc... revogado). Agora vale o mesmo portao do
