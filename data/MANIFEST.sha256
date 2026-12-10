@@ -889,3 +889,6 @@ ac6cc9239f9d73ff71e2f91436f24828a4f356a2b76f0d99e6115d56c6e2519b  README.md  # c
 bc33e56748ba86aa6a7d42ac96709de0e1d127dfa61b72b911a47b9a7f3c2d55  README.md  # seguimento do commit 15: piso de data da AUDITADO em UTC (F15-3/K15-3); limite declarado da releitura de cabecalho
 9f76c8924da24db9196c18d7acaa6f085e0b2ba6e190fe82c9947eb55206f039  tools/w22_header_anchor_probe.py  # seguimento do commit 15: sonda separada W-22 (plano interino da Kryptos), so leitura local, sem rede
 3bf2adf155ce06eac1262f3b6672f2866b880246c6e30f55c25ab7c1ef5c073e  NOTES.md  # seguimento do commit 15: F15-3/K15-3, limite do README, W-22 em aberto + plano interino, F15-4, K15-2 (so acrescimo)
+e23fca63c72817a7ed757898ed79a7666c3ed5c9ddccf33ccb299d91f66cb9dc  tests/test_w22_probe.py  # commit 17: testes sinteticos da sonda W-22 v2 (G16-1..G16-4), sem rede e sem dado de BLC1; nao esta no CI
+facf84a159ad9f49db6c16abd3d84fa82099dc4bd05a65cfd88d940d45459881  tools/w22_header_anchor_probe.py  # commit 17: sonda W-22 v2: tabela de md5 pinada por sha (G16-1), sem seguir symlink em nenhum componente (G16-2/G16-4), canary.json estrito (G16-3); so leitura local
+e9f31f25febaf9c5114d403cfca00af699e73795ea3a7f423eb30e0f276c08e0  NOTES.md  # commit 17: sonda W-22 v2 (G16-1 a G16-4, sugestoes da Voynich e da Kryptos), W-22 em src adiada (so acrescimo)

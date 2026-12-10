@@ -1,68 +1,147 @@
 #!/usr/bin/env python3
-"""w22_header_anchor_probe.py — sonda separada para a W-22 (Voynich, baixo, classe U-5); plano interino da Kryptos.
+"""w22_header_anchor_probe.py v2 (commit 17) — sonda separada para a W-22 (Voynich, baixo, classe U-5); plano interino da Kryptos.
 
 Depois da rodada no Mac (fase 1 e canario com o codigo de bbe2df7d), compara, para os DOIS canarios do plano:
   - o cabecalho gravado pela fase 1: hdr_sha256 e hdr_len em runs/blc1/phase1_binding.json (por arquivo);
   - o cabecalho (primeiros hdr_len bytes) do arquivo-canario remontado <rawdir>/canary/<stem>.fil, cujo md5 do arquivo INTEIRO
-    tem de bater com o md5 reconciliado (9e) e com o md5 do canary.json (md5_ok).
-O md5 reconciliado vem de runs/blc1/md5_reconcile.tsv (status aceito*, md5_mac = md5_box), como no load_md5 do blc1_fetch; se essa
-tabela nao estiver em runs/, usa a copia registrada no repositorio
-data/blc1/phase1_actions_48485660934/runs/blc1/md5_reconcile.tsv, e so se o sha256 dela for o registrado no NOTES (6141347c...).
-Assim a sessao dos canarios (blc03 2019-04-29) fica ancorada numa copia conferida por md5, mesmo contra um MITM ativo que troque
-so a resposta "so cabecalho" da fase 1.
-
-So LE arquivos locais: nao abre rede, nao importa src/blc1_fetch.py, nao escreve nada. Recusa symlink nos arquivos que le.
-Saida: rc 0 se os dois canarios batem; rc 3 se algum difere, falta, ou o md5 nao confere (ou nao ha md5 reconciliado).
-Limite: so ancora a sessao dos canarios; e uma conferencia a posteriori, nao um portao.
+    tem de bater com o md5 reconciliado (9e) E com o md5 gravado no canary.json (que tem de estar ok=true, state=completo, method=range,
+    com UMA entrada por canario, result=ok e md5_ok=true; entrada ausente, duplicada ou com md5 diferente = falha).
+Fonte do md5 reconciliado (v2, G16-1 + sugestoes da Voynich e da Kryptos):
+  1. a copia registrada data/blc1/phase1_actions_48485660934/runs/blc1/md5_reconcile.tsv e SEMPRE lida e tem de ter o sha256 registrado no NOTES
+     (6141347c...); sem isso a sonda para. Ela e a ancora.
+  2. se runs/blc1/md5_reconcile.tsv existe, ela e a tabela usada, mas so vale se (a) for reconhecida como a tabela de reconciliacao (mesmo cabecalho da
+     copia registrada), (b) os md5 dos DOIS canarios nela forem iguais aos da copia registrada, e (c) o sha256 dela for o registrado (6141347c...):
+     uma tabela com o mesmo cabecalho e os mesmos canarios, mas outro conteudo, e recusada. Lixo ou outra tabela => recusada.
+     Se ela nao existe, usa-se a copia registrada.
+  O sha256 do arquivo de md5 EFETIVAMENTE usado e impresso (o relatorio da rodada deve citar essa linha).
+Leitura sem seguir links (v2, G16-2 + G16-4): todo arquivo e aberto passo a passo a partir da raiz (ou do --rawdir, se ficar fora da raiz) com lstat em cada
+componente do caminho e open com O_NOFOLLOW (diretorios e arquivo) por dir_fd, entao qualquer symlink abaixo da raiz (runs/, raw/canary/, o arquivo final,
+data/blc1/...) e recusado e a corrida entre o lstat e o open fica fechada. A raiz e o --rawdir dados pelo operador sao as ancoras (resolvidas com realpath; o
+que esta ACIMA delas, como /tmp -> /private/tmp no Mac, nao e conferido). Sem O_NOFOLLOW/dir_fd na plataforma a sonda para.
+So LE arquivos locais: nao abre rede, nao importa src/blc1_fetch.py, nao escreve nada.
+Codigos de saida: 0 = os dois canarios ancoram a sessao; 3 = QUALQUER problema de ancora (cabecalho diferente, md5 que nao confere, tabela de md5 adulterada ou
+nao reconhecida, canary.json invalido ou sem entrada, symlink, arquivo ausente ou ilegivel); 2 = uso errado da linha de comando (argparse).
+Limite: so ancora a sessao dos canarios; e uma conferencia a posteriori, nao um portao. Nao valida o script_sha256/idade/rota do canary.json (isso e do portao do
+blc1_fetch). Status aceitos na tabela: "aceito*" com md5_mac = md5_box (o load_md5 do blc1_fetch tambem aceita incluido_apos_consulta_9e4; os canarios sao
+aceito_3_fontes, entao nao muda nada aqui).
 """
 import argparse, csv, hashlib, json, os, stat, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT_DEFAULT = os.path.dirname(HERE)
 CANARY_ROLES = ('canario_GET_inteiro', 'canario_Range')
+VERSION = 'v2 (commit 17)'
 
 
 class Falha(Exception):
     pass
 
 
-def check_not_symlink(path):
-    try: st = os.lstat(path)
-    except FileNotFoundError: raise Falha('ausente: %s' % path)
-    if stat.S_ISLNK(st.st_mode): raise Falha('symlink recusado: %s' % path)
-    if not stat.S_ISREG(st.st_mode): raise Falha('nao e arquivo comum: %s' % path)
+class Ausente(Falha):
+    """um componente do caminho nao existe (diferente de existir e ser recusado)"""
 
 
-def read_bytes(path):
-    check_not_symlink(path)
-    with open(path, 'rb') as f: return f.read()
+_NOFOLLOW = getattr(os, 'O_NOFOLLOW', 0)
+_DIRECTORY = getattr(os, 'O_DIRECTORY', 0)
 
 
-def read_json(path):
-    return json.loads(read_bytes(path).decode('utf-8'))
+def open_under(anchor, parts):
+    """Abre (so leitura) o arquivo anchor/parts... sem seguir NENHUM symlink abaixo da ancora: lstat em cada componente (mensagem clara) e open com O_NOFOLLOW por
+    dir_fd (fecha a corrida lstat/open). Devolve um fd de arquivo comum. Falha / Ausente caso contrario."""
+    if not _NOFOLLOW or not _DIRECTORY or os.open not in os.supports_dir_fd or os.lstat not in os.supports_dir_fd:
+        raise Falha('plataforma sem O_NOFOLLOW/O_DIRECTORY/dir_fd: a sonda nao consegue recusar symlink com seguranca')
+    if not parts: raise Falha('caminho vazio')
+    for p in parts:
+        if not p or p in ('.', '..') or os.sep in p: raise Falha('componente de caminho invalido: %r' % (p,))
+    try: dfd = os.open(anchor, os.O_RDONLY | _DIRECTORY)
+    except OSError as ex: raise Falha('ancora ilegivel %s: %s' % (anchor, ex.strerror))
+    rel = ''
+    try:
+        for i, name in enumerate(parts):
+            last = (i == len(parts) - 1); rel = os.path.join(rel, name)
+            try: st = os.lstat(name, dir_fd=dfd)
+            except FileNotFoundError: raise Ausente('ausente: %s' % rel)
+            except OSError as ex: raise Falha('ilegivel %s: %s' % (rel, ex.strerror))
+            if stat.S_ISLNK(st.st_mode): raise Falha('symlink recusado: %s' % rel)
+            if last and not stat.S_ISREG(st.st_mode): raise Falha('nao e arquivo comum: %s' % rel)
+            if not last and not stat.S_ISDIR(st.st_mode): raise Falha('nao e diretorio: %s' % rel)
+            try: nfd = os.open(name, os.O_RDONLY | _NOFOLLOW | getattr(os, 'O_NONBLOCK', 0) | (0 if last else _DIRECTORY), dir_fd=dfd)
+            except FileNotFoundError: raise Ausente('ausente: %s' % rel)
+            except OSError as ex: raise Falha('symlink recusado ou ilegivel: %s (%s)' % (rel, ex.strerror))   # O_NOFOLLOW: ELOOP se trocado por um link depois do lstat
+            if last and not stat.S_ISREG(os.fstat(nfd).st_mode):
+                os.close(nfd); raise Falha('nao e arquivo comum: %s' % rel)
+            os.close(dfd); dfd = nfd
+        fd, dfd = dfd, None
+        return fd
+    finally:
+        if dfd is not None: os.close(dfd)
 
 
-def read_plan(root):
-    txt = read_bytes(os.path.join(root, 'data', 'blc1', 'blc1_fetch_plan.tsv')).decode('utf-8')
+def read_under(anchor, parts):
+    with os.fdopen(open_under(anchor, parts), 'rb') as f: return f.read()
+
+
+def read_json_under(anchor, parts):
+    return json.loads(read_under(anchor, parts).decode('utf-8'))
+
+
+def split_rel(base, path):
+    """partes de `path` relativas a `base` se ele estiver dentro (ou for) `base`; None se estiver fora."""
+    b = os.path.abspath(base); p = os.path.abspath(path)
+    if p == b: return []
+    if p.startswith(b.rstrip(os.sep) + os.sep): return [x for x in p[len(b):].split(os.sep) if x]
+    return None
+
+
+def read_plan(anchor):
+    txt = read_under(anchor, ['data', 'blc1', 'blc1_fetch_plan.tsv']).decode('utf-8')
     return list(csv.DictReader((l for l in txt.splitlines() if not l.startswith('#')), delimiter='\t'))
 
 
 RECONCILE_REGISTERED = 'data/blc1/phase1_actions_48485660934/runs/blc1/md5_reconcile.tsv'
 RECONCILE_SHA256 = '6141347c5a6f4c6f6c4ac317f82941c88dbdf583a20d188ebc0d54bb3425e28a'   # NOTES, fase md5 local (box), 2026-12-09
+RUNS_RECONCILE = ['runs', 'blc1', 'md5_reconcile.tsv']
 
 
-def reconciled_md5(root):
-    """{stem: md5} dos aceitos na reconciliacao 9e. Devolve (dict, fonte)."""
-    p = os.path.join(root, 'runs', 'blc1', 'md5_reconcile.tsv'); src = p
-    if not os.path.lexists(p):
-        p = os.path.join(root, RECONCILE_REGISTERED); src = p + ' (copia registrada)'
-        if hashlib.sha256(read_bytes(p)).hexdigest() != RECONCILE_SHA256: raise Falha('copia registrada da reconciliacao com sha256 diferente do NOTES')
-    txt = read_bytes(p).decode('utf-8')
+def sha256_of(b):
+    return hashlib.sha256(b).hexdigest()
+
+
+def table_rows(txt):
+    return list(csv.DictReader(txt.splitlines(), delimiter='\t'))
+
+
+def accepted_md5(rows):
+    """{stem: md5} dos aceitos na reconciliacao 9e (status aceito*, md5_mac = md5_box), como no load_md5 do blc1_fetch."""
     out = {}
-    for r in csv.DictReader(txt.splitlines(), delimiter='\t'):
+    for r in rows:
         if (r.get('status') or '').startswith('aceito') and r.get('md5_mac') and r['md5_mac'] == r.get('md5_box'):
             out[r['stem']] = r['md5_mac'].lower()
-    return out, src
+    return out
+
+
+def reconciled_md5(anchor, canary_stems):
+    """Devolve (md5 por stem, fonte, sha256 do arquivo efetivamente usado). Falha se a tabela usada nao for a registrada (G16-1)."""
+    reg = read_under(anchor, RECONCILE_REGISTERED.split('/'))
+    reg_sha = sha256_of(reg)
+    if reg_sha != RECONCILE_SHA256:
+        raise Falha('copia registrada da reconciliacao com sha256 %s diferente do NOTES (%s)' % (reg_sha, RECONCILE_SHA256))
+    reg_txt = reg.decode('utf-8'); reg_md5 = accepted_md5(table_rows(reg_txt))
+    for s in canary_stems:
+        if len(reg_md5.get(s, '')) != 32: raise Falha('copia registrada sem md5 aceito para o canario %s' % s)
+    try: used = read_under(anchor, RUNS_RECONCILE)
+    except Ausente: return reg_md5, RECONCILE_REGISTERED + ' (copia registrada)', reg_sha
+    src = '/'.join(RUNS_RECONCILE)
+    txt = used.decode('utf-8', 'replace'); used_sha = sha256_of(used)
+    if (txt.splitlines() or [''])[0] != (reg_txt.splitlines() or [''])[0]:
+        raise Falha('%s (sha256 %s) nao e reconhecida como a tabela de reconciliacao 9e (cabecalho diferente da copia registrada)' % (src, used_sha))
+    used_md5 = accepted_md5(table_rows(txt))
+    for s in canary_stems:
+        if used_md5.get(s) != reg_md5[s]:
+            raise Falha('md5 do canario %s em %s (%s) != copia registrada (%s)' % (s, src, used_md5.get(s) or 'ausente/nao aceito', reg_md5[s]))
+    if used_sha != RECONCILE_SHA256:
+        raise Falha('%s tem o mesmo cabecalho e os mesmos md5 dos canarios do conjunto registrado, mas sha256 %s != %s: conteudo alterado' % (src, used_sha, RECONCILE_SHA256))
+    return used_md5, src, used_sha
 
 
 def stem_of(row):
@@ -91,38 +170,63 @@ def sigproc_header_len(buf):
         else: raise ValueError('palavra-chave desconhecida: %r' % k)
 
 
-def hashes_of(path):
-    check_not_symlink(path)
-    m5 = hashlib.md5(); sh_all = hashlib.sha256()
-    with open(path, 'rb') as f:
-        head = f.read(65536)
-        m5.update(head); sh_all.update(head)
+def hashes_under(anchor, parts):
+    """(primeiros 64 KiB, md5 do arquivo inteiro), lendo pelo fd aberto sem seguir link."""
+    m5 = hashlib.md5()
+    with os.fdopen(open_under(anchor, parts), 'rb') as f:
+        head = f.read(65536); m5.update(head)
         while True:
             b = f.read(1 << 20)
             if not b: break
-            m5.update(b); sh_all.update(b)
+            m5.update(b)
     return head, m5.hexdigest()
 
 
+def check_canary_json(canary, stems):
+    """G16-3: canary.json ok=true, state=completo, method=range e UMA entrada por canario (result=ok, md5_ok=true). Devolve {stem: entrada}."""
+    if not isinstance(canary, dict): raise Falha('canary.json nao e um objeto')
+    if canary.get('ok') is not True: raise Falha('canary.json com ok != true (state %r): o canario nao vale' % (canary.get('state'),))
+    if canary.get('state') != 'completo': raise Falha('canary.json com state != completo (%r)' % (canary.get('state'),))
+    if canary.get('method') != 'range': raise Falha('canary.json com method != range (%r)' % (canary.get('method'),))
+    rs = canary.get('results')
+    if not isinstance(rs, list) or not all(isinstance(x, dict) for x in rs): raise Falha('canary.json sem results (lista de objetos)')
+    if len(rs) != len(stems): raise Falha('canary.json com %d entradas em results, esperadas %d (uma por canario)' % (len(rs), len(stems)))
+    by = {}
+    for e in rs:
+        if e.get('stem') in by: raise Falha('canary.json com entrada duplicada para %s' % e.get('stem'))
+        by[e.get('stem')] = e
+    for s in stems:
+        e = by.get(s)
+        if e is None: raise Falha('canary.json sem entrada para o canario %s' % s)
+        if e.get('result') != 'ok' or e.get('md5_ok') is not True:
+            raise Falha('canary.json: entrada de %s com result=%r md5_ok=%r (esperado ok e true)' % (s, e.get('result'), e.get('md5_ok')))
+    return by
+
+
 def main(argv=None):
-    ap = argparse.ArgumentParser(description='sonda W-22: cabecalho da fase 1 vs cabecalho do canario remontado e conferido por md5 (so leitura local)')
+    ap = argparse.ArgumentParser(description='sonda W-22 %s: cabecalho da fase 1 vs cabecalho do canario remontado e conferido por md5 (so leitura local, sem seguir symlink)' % VERSION)
     ap.add_argument('--root', default=ROOT_DEFAULT, help='raiz do repositorio (plano, runs/blc1)')
     ap.add_argument('--rawdir', default=None, help='pasta dos brutos (padrao: <root>/blc1_raw); os canarios ficam em <rawdir>/canary/')
     a = ap.parse_args(argv)
-    rawdir = a.rawdir or os.path.join(a.root, 'blc1_raw')
+    root_abs = os.path.abspath(a.root); raw_abs = os.path.abspath(a.rawdir or os.path.join(a.root, 'blc1_raw'))
     problems = []; lines = []
+    print('sonda W-22 %s' % VERSION)
     try:
-        plan = [r for r in read_plan(a.root) if r.get('role') in CANARY_ROLES]
+        root = os.path.realpath(root_abs)
+        rel = split_rel(root_abs, raw_abs)
+        raw_anchor, raw_parts = (root, rel) if rel is not None else (os.path.realpath(raw_abs), [])
+        plan = [r for r in read_plan(root) if r.get('role') in CANARY_ROLES]
         if len(plan) != 2: raise Falha('plano sem os 2 canarios (%d encontrados)' % len(plan))
-        binding = read_json(os.path.join(a.root, 'runs', 'blc1', 'phase1_binding.json'))
+        stems = [stem_of(r) for r in plan]
+        binding = read_json_under(root, ['runs', 'blc1', 'phase1_binding.json'])
         bfiles = binding.get('files') if isinstance(binding, dict) else None
         if not isinstance(bfiles, dict): raise Falha('phase1_binding.json sem os campos por arquivo (fase 1 anterior ao commit 15?)')
-        canary = read_json(os.path.join(a.root, 'runs', 'blc1', 'canary.json'))
-        cres = {e.get('stem'): e for e in (canary.get('results') or []) if isinstance(e, dict)} if isinstance(canary, dict) else {}
-        md5s, msrc = reconciled_md5(a.root)
+        cres = check_canary_json(read_json_under(root, ['runs', 'blc1', 'canary.json']), stems)
+        md5s, msrc, msha = reconciled_md5(root, stems)
     except (Falha, ValueError, OSError) as ex:
         print('PARAR: %s' % ex); return 3
     print('md5 reconciliado (9e): %s' % msrc)
+    print('sha256 do arquivo de md5 usado: %s' % msha)
     for r in plan:
         stem = stem_of(r)
         try:
@@ -130,24 +234,24 @@ def main(argv=None):
             if not isinstance(bf, dict) or not bf.get('hdr_sha256') or not str(bf.get('hdr_len', '')).isdigit():
                 raise Falha('%s: binding sem hdr_sha256/hdr_len' % stem)
             hlen = int(bf['hdr_len'])
-            path = os.path.join(rawdir, 'canary', stem + '.fil')
-            head, md5_file = hashes_of(path)
+            head, md5_file = hashes_under(raw_anchor, raw_parts + ['canary', stem + '.fil'])
             md5_plan = md5s.get(stem, '')
             if len(md5_plan) != 32:
                 raise Falha('%s: sem md5 reconciliado (9e) aceito' % stem)
             if md5_file != md5_plan: raise Falha('%s: md5 do arquivo remontado %s != md5 reconciliado %s' % (stem, md5_file, md5_plan))
-            c = cres.get(stem)
-            if c is not None and not (c.get('md5_ok') is True and str(c.get('md5', '')).lower() == md5_file):
-                raise Falha('%s: canary.json nao confirma o md5 deste arquivo' % stem)
+            c = cres[stem]
+            for k in ('md5_obtained', 'md5', 'md5_expected'):
+                if k in c and str(c.get(k, '')).lower() != md5_file: raise Falha('%s: canary.json (%s=%s) nao confirma o md5 deste arquivo' % (stem, k, c.get(k)))
+            if not any(k in c for k in ('md5_obtained', 'md5')): raise Falha('%s: canary.json sem md5 obtido para este canario' % stem)
             try: hlen_file = sigproc_header_len(head)
             except ValueError as ex: raise Falha('%s: cabecalho do canario ilegivel (%s)' % (stem, ex))
             if hlen_file != hlen: raise Falha('%s: hdr_len do canario %d != fase 1 %d' % (stem, hlen_file, hlen))
             h_file = hashlib.sha256(head[:hlen]).hexdigest()
             if h_file != bf['hdr_sha256']:
                 raise Falha('%s: cabecalho da fase 1 (%s...) != cabecalho do canario conferido por md5 (%s...): W-22, nada mais deve ser lido' % (stem, bf['hdr_sha256'][:12], h_file[:12]))
-            lines.append('OK %s: cabecalho da fase 1 = cabecalho do canario remontado (hdr_len %d, sha256 %s...); md5 do arquivo confere com o 9e%s'
-                         % (stem, hlen, h_file[:12], '' if c is not None else ' (canary.json sem entrada para este canario)'))
-        except Falha as ex:
+            lines.append('OK %s: cabecalho da fase 1 = cabecalho do canario remontado (hdr_len %d, sha256 %s...); md5 do arquivo confere com o 9e e com o canary.json'
+                         % (stem, hlen, h_file[:12]))
+        except (Falha, OSError) as ex:
             problems.append(str(ex))
     for l in lines: print(l)
     for p in problems: print('PARAR: ' + p)
