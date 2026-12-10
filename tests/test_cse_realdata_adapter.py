@@ -51,8 +51,11 @@ def write_nulls(path, n=400, seed_line=True, bad=None, force=None):
 def register(root, extra=()):
     pre = sha(os.path.join(root, 'PREREG.md'))
     add = sha(os.path.join(root, 'prereg_addenda/ADENDO_9f_BLC1.md')); fetch = sha(os.path.join(root, 'src/blc1_fetch.py'))
-    # commit 14: o portao AUDITADO do adaptador (audit_gate importado do blc1_fetch) e o estrito: linha inteira no formato exato (9d.7 + 9f + script)
-    lines = ['AUDITADO: Elyra %s, 2026-12-10T10:3%d:00Z, PREREG.md sha256 %s, ADENDO_9f_BLC1.md sha256 %s, src/blc1_fetch.py sha256 %s' % (who, i, pre, add, fetch)
+    # commit 14: o portao AUDITADO do adaptador (importado do blc1_fetch) e o estrito; commit 15 (W-17/K14-1): a linha cita o conjunto auditado INTEIRO, inclusive o sha
+    # DESTE adaptador, do plano e da header_reference, no formato exato B.AUDITADO_FORMAT (sem '- ', sem 'Elyra ', com segundos)
+    plan = sha(os.path.join(root, 'data/blc1/blc1_fetch_plan.tsv')); ref = sha(os.path.join(root, 'data/blc1/header_reference.tsv'))
+    lines = ['AUDITADO: %s, 2026-12-10T09:3%d:00Z, PREREG.md sha256 %s, ADENDO_9f_BLC1.md sha256 %s, src/blc1_fetch.py sha256 %s, src/cse_realdata_adapter.py sha256 %s, '
+             'data/blc1/blc1_fetch_plan.tsv sha256 %s, data/blc1/header_reference.tsv sha256 %s' % (who, i, pre, add, fetch, sha(A.__file__), plan, ref)
              for i, who in enumerate(('Kryptos', 'Voynich'))]
     for rel in COPY[2:] + [NULLS] + list(extra):
         lines.append('%s %s' % (rel, sha(os.path.join(root, rel))))
@@ -433,7 +436,8 @@ class TAdapter(unittest.TestCase):
     OLD = {'7f222ded093d0a8e45ca3f9831944ee2771c7a21332a2abe1032baf9fbbc2833': 'commit 8', '5bec605e8e5c99fce145cf27c42f13e37fff3f93b530449293172de9f36bc46e': 'commit 9',
            '917afcaeba19029fcee17209dfb00b33f997c8e4f871e3272579531c54f2c33c': 'commit 10',
            'c2685921fbdea3d430fc19b900ad2bc6af1d6a142e33cf61676f9d5c07f37df3': 'commits 11 e 12 (superseded by commit 13)',
-           'a25beb3484e79d171611d9d9d4472addc54c861c1d8cc967b30b4f7267dee18c': 'commit 13 (superseded by commit 14)'}
+           'a25beb3484e79d171611d9d9d4472addc54c861c1d8cc967b30b4f7267dee18c': 'commit 13 (superseded by commit 14)',
+           'c9d18b918a0fe83ed70f87b4d4cbe15d13257384f245299144e5defe0c58ad53': 'commit 14 (superseded by commit 15)'}
 
     def test_s1_gate_accepts_only_current_sha(self):
         me = sha(A.__file__); notes = os.path.join(self.root, 'NOTES.md'); keep = rd(notes)
@@ -501,6 +505,7 @@ class TAdapter(unittest.TestCase):
                 rc, err = gate(keep + 'BLC1_FETCH_ATUAL: sha256=%s\n' % bad); self.assertEqual(rc, 3, bad); self.assertIn('REVOGADO', err)
             # (4) ATUAL e outro sha qualquer, sem linha, ou ilegivel: PARAR (so o script atual passa)
             rc, err = gate(keep + 'BLC1_FETCH_ATUAL: sha256=%s\n' % ('2' * 64)); self.assertEqual(rc, 3); self.assertIn('so o script atual passa', err)
+            self.assertIn('REVOGADO', err)                                                     # commit 15: o ATUAL substituido fica revogado (nunca volta)
             rc, err = gate('\n'.join(l for l in keep.splitlines() if not l.startswith('BLC1_FETCH_ATUAL')) + '\n- src/blc1_fetch.py %s\n' % fetch_sha); self.assertEqual(rc, 3); self.assertIn('BLC1_FETCH_ATUAL', err)
             rc, err = gate(keep + 'BLC1_FETCH_ATUAL: sha256=xyz\n'); self.assertEqual(rc, 3); self.assertIn('ilegivel', err)
             # (5) o sha antigo como TEXTO no NOTES (historico) nao atrapalha o atual
@@ -550,6 +555,54 @@ class TAdapter(unittest.TestCase):
         finally:
             wr(notes, keep)
 
+    # --- commit 15 (W-17 / K14-1): a linha AUDITADO cita o sha do adaptador; ADAPTADOR_* passa pelo rastreador
+    def swapped(self):
+        """copia do adaptador com 1 linha de comentario a mais (o "adaptador trocado" da Kryptos), e o patch que faz o check_gate rodar como ela."""
+        p = os.path.join(self.root, 'adaptador_trocado.py'); wr(p, rd(A.__file__) + '# trocado depois da auditoria\n')
+        return p, mock.patch.object(A, '__file__', p)
+    def test_c15_k14_1_kryptos_repro_swapped_adapter_with_new_current_line(self):
+        """reproducao da Kryptos (K14-1): adaptador trocado + ADAPTADOR_ATUAL novo (visivel, ou escondido num comentario / bloco de codigo) + as MESMAS linhas AUDITADO
+        => antes passava; agora o portao de auditoria fecha (a linha cita o sha do adaptador auditado)."""
+        notes = os.path.join(self.root, 'NOTES.md'); keep = rd(notes); p, patch = self.swapped(); new = sha(p)
+        try:
+            A.check_gate(self.root, [NULLS])
+            for name, add in (('visivel', 'ADAPTADOR_ATUAL: sha256=%s\n' % new), ('comentario', '<!--\nADAPTADOR_ATUAL: sha256=%s\n-->\n' % new),
+                              ('codigo', '```\nADAPTADOR_ATUAL: sha256=%s\n```\n' % new), ('citacao', '> ADAPTADOR_ATUAL: sha256=%s\n' % new), ('nenhuma', '')):
+                wr(notes, keep + add)
+                with patch, self.assertRaises(B.Parar, msg=name) as cm: A.check_gate(self.root, [NULLS])
+                self.assertIn('portao de auditoria fechado', str(cm.exception), name)
+                if name in ('comentario', 'codigo', 'citacao'):
+                    self.assertTrue(B.pin_tag_problems(rd(notes)), name)
+                    with self.assertRaises(B.Parar, msg=name) as cm: A.adapter_gate(self.root, sha(A.__file__))
+                    self.assertIn('escondida', str(cm.exception), name)
+            k, v = [l for l in keep.splitlines() if l.startswith('AUDITADO:')]                # linhas que citam o adaptador novo: abrem (com o ADAPTADOR_ATUAL novo)
+            wr(notes, keep + k.replace(sha(A.__file__), new) + '\n' + v.replace(sha(A.__file__), new) + '\nADAPTADOR_ATUAL: sha256=%s\n' % new)
+            with patch: self.assertEqual(A.check_gate(self.root, [NULLS])[A.SCRIPT], new)
+        finally:
+            wr(notes, keep)
+    def test_c15_w17_root_copy_of_adapter_must_match_running_one(self):
+        """com uma copia em <root>/src, o sha da copia e o do modulo que roda tem de ser o MESMO (e o citado na linha)."""
+        notes = os.path.join(self.root, 'NOTES.md'); keep = rd(notes); cp = os.path.join(self.root, 'src', 'cse_realdata_adapter.py')
+        try:
+            wr(cp, rd(A.__file__)); A.check_gate(self.root, [NULLS])
+            wr(cp, rd(A.__file__) + '# outro\n')
+            with self.assertRaises(B.Parar) as cm: A.check_gate(self.root, [NULLS])
+            self.assertIn('portao de auditoria fechado', str(cm.exception))
+        finally:
+            if os.path.exists(cp): os.remove(cp)
+            wr(notes, keep)
+    def test_c15_w17_plan_or_reference_changed_after_audit_closes_adapter_gate(self):
+        notes = os.path.join(self.root, 'NOTES.md'); keep = rd(notes)
+        for rel, tag in (('data/blc1/blc1_fetch_plan.tsv', 'PLANO_ATUAL'), ('data/blc1/header_reference.tsv', 'HEADER_REF_ATUAL')):
+            p = os.path.join(self.root, rel); old = rd(p, 'rb')
+            try:
+                wr(p, old + b'# mudado\n'); wr(notes, keep + '%s: sha256=%s\n' % (tag, sha(p)))          # ATUAL novo, mesmas AUDITADO (a W-17 da Voynich, pelo adaptador)
+                with self.assertRaises(B.Parar, msg=rel) as cm: A.check_gate(self.root, [NULLS])
+                self.assertIn('portao de auditoria fechado', str(cm.exception), rel)
+            finally:
+                wr(p, old); wr(notes, keep)
+        A.check_gate(self.root, [NULLS])
+
     def test_c14_w4_old_plan_or_header_reference_refused(self):
         notes = os.path.join(self.root, 'NOTES.md'); keep = rd(notes); plan = os.path.join(self.root, 'data/blc1/blc1_fetch_plan.tsv'); cur = sha(plan)
         try:
@@ -559,8 +612,11 @@ class TAdapter(unittest.TestCase):
                 wr(notes, txt)
                 with self.assertRaises(B.Parar, msg=name) as cm: A.check_gate(self.root, [NULLS])
                 self.assertIn('W-4', str(cm.exception), name)
-            wr(notes, keep + '```\nPLANO_ATUAL: sha256=%s\n```\n> PLANO_ATUAL: sha256=%s\n' % ('5' * 64, '6' * 64))            # em codigo/citacao: nao conta, o atual continua valendo
-            A.check_gate(self.root, [NULLS])
+            wr(notes, keep); A.check_gate(self.root, [NULLS])
+            for hid in ('```\nPLANO_ATUAL: sha256=%s\n```\n' % ('5' * 64), '> PLANO_ATUAL: sha256=%s\n' % ('6' * 64)):     # commit 15 (K14-1): escondida => PARAR, nao "ignorada"
+                wr(notes, keep + hid)
+                with self.assertRaises(B.Parar) as cm: A.check_gate(self.root, [NULLS])
+                self.assertIn('escondida', str(cm.exception))
         finally:
             wr(notes, keep)
 

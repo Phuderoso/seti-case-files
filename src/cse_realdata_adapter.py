@@ -57,6 +57,12 @@ Commit 14 (W-2b e W-4 da auditoria da Voynich ao commit 13; NOTES, secao Commit 
         linhas do 9e abriam                                                                                                -> check_gate() (usa blc1_fetch.audit_gate_strict)
   plano e header_reference so passam se forem os da ULTIMA linha PLANO_ATUAL / HEADER_REF_ATUAL do NOTES (antes: sha em qualquer lugar) -> check_gate() (pinned_problems)
 
+Commit 15 (W-17 da Voynich, K14-1 da Kryptos; NOTES, secao Commit 15):
+  a linha AUDITADO fixa o conjunto auditado inteiro, inclusive o sha DESTE adaptador (o em execucao e a copia do repositorio, iguais): um adaptador trocado mais uma linha
+        ADAPTADOR_ATUAL escondida (ou ate visivel) nao abre mais o portao                                                 -> check_gate() (audit_gate_strict(root, [sha]))
+  as linhas ADAPTADOR_ATUAL / ADAPTADOR_REVOGADO passam pelo mesmo rastreador do blc1_fetch (fora de codigo, comentario, citacao, <pre>, <details>); linha escondida ou
+        torta => PARAR; um ATUAL substituido ou revogado nunca volta                                                     -> adapter_gate() (pinned_state, pin_tag_problems)
+
 Saidas (deterministicas; sem horario, sem caminho absoluto): <outdir>/cse_real_results.json, <outdir>/cse_real_cases.tsv e
 <outdir>/cse_real_outputs.sha256. As opcoes do operador vao, com horario UTC, para <outdir>/cse_real_operator_options.log (so acrescimo).
 Os .fil com injecao (derivados de dado bruto) ficam numa pasta de trabalho apagada no fim (9b.4: dado bruto nao e redistribuido).
@@ -71,7 +77,7 @@ ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 import cse_offcompleteness as C                                                    # noqa: E402  (funcoes e constantes do CSE, sem mudanca)
 from blc1_fetch import (Parar, build_sigproc, compare_header, audit_gate_strict, read_notes, read_tsv,   # noqa: E402
-                        stem_of, parse_windows, sha256_file, fetch_gate, PINNED_TAGS, pinned_problems)
+                        stem_of, parse_windows, sha256_file, fetch_gate, PINNED_TAGS, pinned_problems, pinned_state, pin_tag_problems)
 
 SCRIPT = 'src/cse_realdata_adapter.py'
 WIN_TAG = 'W1'                                   # janela principal de 65 536 canais centrada em 982,0026 MHz (Adendo 9 item 3)
@@ -108,6 +114,7 @@ REVOKED_ADAPTER_SHA256 = {
     '917afcaeba19029fcee17209dfb00b33f997c8e4f871e3272579531c54f2c33c': 'commit 10',
     'c2685921fbdea3d430fc19b900ad2bc6af1d6a142e33cf61676f9d5c07f37df3': 'commits 11 e 12: superseded by commit 13 (o portao passa a recusar blc1_fetch.py revogado)',
     'a25beb3484e79d171611d9d9d4472addc54c861c1d8cc967b30b4f7267dee18c': 'commit 13: superseded by commit 14 (portao AUDITADO estrito do blc1_fetch; PLANO_ATUAL / HEADER_REF_ATUAL)',
+    'c9d18b918a0fe83ed70f87b4d4cbe15d13257384f245299144e5defe0c58ad53': 'commit 14: superseded by commit 15 (AUDITADO cita o sha do adaptador; ADAPTADOR_* pelo rastreador)',
 }
 ZERO_VAR_REL = 1e-6                              # R-5: desvio da integracao <= 1e-6 x mediana dos desvios das outras => PARAR
 SHIFT_RANGE_HZ = 500.0                           # R-2: distancia maxima (Hz) da borda da mascara de BLC1 para listar um hit deslocado
@@ -138,23 +145,15 @@ def adapter_gate(root, my_sha):
     NOTES) => PARAR com o motivo; (2) tem de existir ao menos uma linha 'ADAPTADOR_ATUAL: sha256=<64 hex>' no NOTES (vale a ULTIMA, o
     NOTES so cresce) e o sha do adaptador tem de ser igual a ela; (3) a linha atual nao pode estar revogada. Antes do commit 11 o portao so
     pedia que o sha aparecesse em QUALQUER lugar do NOTES, entao os shas antigos (que continuam la, como historico) passavam."""
-    revoked = dict(REVOKED_ADAPTER_SHA256); cur = []
-    for l in read_notes(root).splitlines():
-        t = l.strip()
-        if t.startswith(REVOKED_KEY + ':'):
-            m = REVOKED_RE.match(t)
-            if m is None: raise Parar('linha %s ilegivel no NOTES.md (formato: "%s: sha256=<64 hex>")' % (REVOKED_KEY, REVOKED_KEY))
-            revoked.setdefault(m.group(1), 'NOTES.md')
-        elif t.startswith(CURRENT_KEY + ':'):
-            m = CURRENT_RE.match(t)
-            if m is None: raise Parar('linha %s ilegivel no NOTES.md (formato: "%s: sha256=<64 hex>")' % (CURRENT_KEY, CURRENT_KEY))
-            cur.append(m.group(1))
+    notes = read_notes(root)
+    cur, revoked, bad = pinned_state(notes, CURRENT_KEY, REVOKED_KEY, REVOKED_ADAPTER_SHA256)     # commit 15 (K14-1): linhas vivas, exatas, na coluna 0
+    bad = list(bad) + pin_tag_problems(notes)
+    if bad: raise Parar('; '.join(bad) + ' (S-1, commit 15)')
     if my_sha in revoked:
         raise Parar('cse_realdata_adapter com sha256 %s... REVOGADO (%s) (S-1): recusado' % (my_sha[:12], revoked[my_sha]))
     if not cur: raise Parar('NOTES.md sem a linha %s (sha256 do cse_realdata_adapter atual) (S-1)' % CURRENT_KEY)
-    if cur[-1] in revoked: raise Parar('a linha %s do NOTES.md aponta para sha REVOGADO %s... (S-1)' % (CURRENT_KEY, cur[-1][:12]))
-    if my_sha != cur[-1]:
-        raise Parar('cse_realdata_adapter com sha256 %s... != %s do NOTES.md (%s...): so o adaptador atual passa (S-1)' % (my_sha[:12], CURRENT_KEY, cur[-1][:12]))
+    if my_sha != cur:
+        raise Parar('cse_realdata_adapter com sha256 %s... != %s do NOTES.md (%s...): so o adaptador atual passa (S-1)' % (my_sha[:12], CURRENT_KEY, cur[:12]))
     return my_sha
 
 
@@ -162,10 +161,10 @@ def check_gate(root, extra_paths):
     """9e.10 + 9d.7, commit 14: portao AUDITADO ESTRITO (o mesmo do blc1_fetch: Kryptos e Voynich, PREREG + 9f + blc1_fetch atuais); sha256 do adaptador (S-1: SO o atual, linha
     ADAPTADOR_ATUAL), do CSE sintetico, do blc1_fetch, do plano, da header_reference e de cada entrada registrados no NOTES.md ANTES.
     Devolve {caminho_relativo: sha256}."""
-    ok, why = audit_gate_strict(root)                                                    # commit 14 (W-2b): o estrito, nao mais o do 9d.7
+    me = os.path.abspath(__file__)
+    ok, why = audit_gate_strict(root, [sha256_file(me)])                                # commit 14 (W-2b) + 15 (W-17/K14-1): a linha AUDITADO cita o sha DESTE adaptador
     if not ok: raise Parar('portao de auditoria fechado: ' + why)
     notes = read_notes(root); shas = {}; falta = []
-    me = os.path.abspath(__file__)
     for rel in REGISTERED + tuple(extra_paths):
         p = me if rel == SCRIPT else os.path.join(root, rel)
         if not os.path.exists(p): falta.append(rel + ' (inexistente)'); continue

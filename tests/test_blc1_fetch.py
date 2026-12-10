@@ -74,6 +74,7 @@ class _Base(unittest.TestCase):
         self.tmp = tempfile.mkdtemp(); self.root = self.tmp
         for d in ('data/blc1', 'src', 'runs/blc1', 'prereg_addenda'): os.makedirs(os.path.join(self.root, d))
         shutil.copy(os.path.join(HERE, '..', 'src', 'blc1_fetch.py'), os.path.join(self.root, 'src'))
+        shutil.copy(os.path.join(HERE, '..', B.ADAPTER_SCRIPT), os.path.join(self.root, 'src'))          # commit 15 (W-17): o adaptador faz parte do conjunto auditado
         shutil.copy(os.path.join(HERE, '..', B.ADDENDUM_IN_FORCE), os.path.join(self.root, 'prereg_addenda'))
         rng = random.Random(SEED); base = 'http://127.0.0.1:%d' % self.port
         Handler.files = {}; Handler.hits = {}; Handler.mode.update(range=True, tamper_range=False, flaky_second=False, tamper_get=False, lie_cl=0, ignore_range_for=None)
@@ -119,13 +120,16 @@ class _Base(unittest.TestCase):
         wr(os.path.join(self.root, 'NOTES.md'), '\n'.join(base + list(lines)) + '\n')
     def run_cli(self, *a):
         return B.main(['--root', self.root, '--rawdir', self.rawdir, '--logdir', self.logdir] + list(a))
-    def audit_line(self, who, script=None, addendum=None, prereg=None, utc='2026-12-10T10:30:00Z'):
-        """commit 14: UMA linha AUDITADO no formato EXATO (B.AUDITADO_RE): o do 9d.7 + o sha do adendo em vigor + o deste script."""
-        pre = prereg or B.sha256_file(os.path.join(self.root, 'PREREG.md')); add = addendum or B.sha256_file(os.path.join(self.root, B.ADDENDUM_IN_FORCE)); me = script or B.sha256_file(B.__file__)
-        return 'AUDITADO: %s, %s, PREREG.md sha256 %s, ADENDO_9f_BLC1.md sha256 %s, src/blc1_fetch.py sha256 %s' % (who, utc, pre, add, me)
-    def audit_lines(self, script=None, addendum=None, prereg=None):
-        """as duas linhas (Kryptos e Voynich) no formato exato do commit 14."""
-        return [self.audit_line('Elyra Kryptos', script, addendum, prereg), self.audit_line('Elyra Voynich', script, addendum, prereg, utc='2026-12-10T10:31:00Z')]
+    def audit_line(self, who, script=None, addendum=None, prereg=None, utc='2026-12-10T09:30:00Z', adapter=None, plan=None, ref=None):
+        """commit 15: UMA linha AUDITADO no formato EXATO (B.AUDITADO_RE / B.AUDITADO_FORMAT): PREREG, adendo em vigor, este script, o adaptador, o plano e a header_reference."""
+        f = lambda rel: B.sha256_file(os.path.join(self.root, rel))
+        pre = prereg or f('PREREG.md'); add = addendum or f(B.ADDENDUM_IN_FORCE); me = script or B.sha256_file(B.__file__)
+        ad = adapter or f(B.ADAPTER_SCRIPT); pl = plan or f(B.PLAN_REL); rf = ref or f(B.REF_REL)
+        return ('AUDITADO: %s, %s, PREREG.md sha256 %s, ADENDO_9f_BLC1.md sha256 %s, src/blc1_fetch.py sha256 %s, src/cse_realdata_adapter.py sha256 %s, '
+                'data/blc1/blc1_fetch_plan.tsv sha256 %s, data/blc1/header_reference.tsv sha256 %s' % (who, utc, pre, add, me, ad, pl, rf))
+    def audit_lines(self, script=None, addendum=None, prereg=None, **kw):
+        """as duas linhas (Kryptos e Voynich) no formato exato do commit 15."""
+        return [self.audit_line('Kryptos', script, addendum, prereg, **kw), self.audit_line('Voynich', script, addendum, prereg, utc='2026-12-10T09:31:00Z', **kw)]
     def audit_lines_9e(self):
         """o formato antigo (so o sha do PREREG.md, como as linhas do 9e): abre o portao do 9d.7 mas NAO o estrito."""
         pre = B.sha256_file(os.path.join(self.root, 'PREREG.md'))
@@ -638,7 +642,7 @@ class T12(_Base):
         nt = os.path.join(self.root, 'NOTES.md'); keep = rd(nt)
         def probs(txt): wr(nt, txt); return B.check_registered(self.root)
         self.assertEqual(probs(keep + 'historico: %s\n' % old), [])                                  # o sha antigo como TEXTO no NOTES nao atrapalha o atual
-        self.assertTrue(any('so o script atual passa' in x for x in probs(keep + '%s: sha256=%s\n' % (B.FETCH_CURRENT_TAG, '2' * 64))))   # a ultima linha vale
+        self.assertTrue(any('so o script atual passa' in x or 'REVOGADO' in x for x in probs(keep + '%s: sha256=%s\n' % (B.FETCH_CURRENT_TAG, '2' * 64))))   # a ultima linha vale (commit 15: e o ATUAL substituido fica revogado)
         self.assertTrue(any('REVOGADO' in x for x in probs(keep.replace('%s: sha256=%s' % (B.FETCH_CURRENT_TAG, me), '%s: sha256=%s' % (B.FETCH_CURRENT_TAG, old)))))
         self.assertTrue(any(B.FETCH_CURRENT_TAG in x for x in probs('\n'.join(l for l in keep.splitlines() if not l.startswith(B.FETCH_CURRENT_TAG)) + '\n')))
         self.assertTrue(any('REVOGADO' in x for x in probs(keep + '%s: sha256=%s\n' % (B.FETCH_REVOKED_TAG, me))))
@@ -827,10 +831,10 @@ class T13(_Base):
     def test_canary_disk_full_while_saving_keeps_in_progress_invalid(self):
         srv = self.ready(); self.assertEqual(self.run_canary(srv), 0)
         real = B.write_json_atomic; calls = []
-        def flaky(path, obj):
+        def flaky(path, obj, *a):
             calls.append(obj.get('state'))
             if len(calls) > 1: raise OSError(errno.ENOSPC, 'No space left on device')           # o 1o save (in_progress) passa; todo o resto falha (disco cheio)
-            return real(path, obj)
+            return real(path, obj, *a)
         with mock.patch.object(B, 'write_json_atomic', flaky), self.assertRaises(OSError): self.run_canary(srv)
         c = jl(self.canary_p()); self.assertIs(c['ok'], False); self.assertEqual(c['state'], 'in_progress')    # o ultimo canary.json gravado e o do inicio: ok=false
         with self.patched(srv): self.assertEqual(self.run_cli('--phase', 'phase2', '--route-label', 'r', '--audited'), 3)
@@ -852,7 +856,7 @@ class T13(_Base):
         with mock.patch.object(os, 'replace', no_aside): self.assertEqual(self.run_canary(srv), 0)    # sem rename: sobrescreve no lugar ok=false e o canario novo vale
         self.assertTrue(jl(self.canary_p())['ok'])
         calls = []
-        def no_aside_then_fail(path, obj):
+        def no_aside_then_fail(path, obj, *a):
             calls.append(obj.get('state'))
             raise OSError(errno.ENOSPC, 'x')
         with mock.patch.object(os, 'replace', no_aside), mock.patch.object(B, 'write_json_atomic', no_aside_then_fail):
@@ -918,7 +922,7 @@ class T13(_Base):
         self.assertEqual([l for l in src.splitlines() if re.search(r'(?<![\w.])open\(', l) and not re.search(r'\bwith open\(', l)], [])    # todo open() do script e em `with`
 
     def test_revoked_list_has_both_old_scripts(self):
-        self.assertEqual(set(B.REVOKED_FETCH_SHA256), {'da65decc85d203d40ad52bdafa452bda0951213910f67c778bebea3ad0665a6e', '82692f065f4e57711322a21272b6232bcffd8ceec1bd9eaf5e6d3fb2d9be428e', self.OLD_C13})
+        self.assertEqual(set(B.REVOKED_FETCH_SHA256), {'da65decc85d203d40ad52bdafa452bda0951213910f67c778bebea3ad0665a6e', '82692f065f4e57711322a21272b6232bcffd8ceec1bd9eaf5e6d3fb2d9be428e', self.OLD_C13, T15.OLD_C14})
         self.assertIn('commit 14', B.REVOKED_FETCH_SHA256[self.OLD_C13])
         self.assertIn('commit 13', B.REVOKED_FETCH_SHA256['82692f065f4e57711322a21272b6232bcffd8ceec1bd9eaf5e6d3fb2d9be428e']); self.assertNotIn(B.sha256_file(B.__file__), B.REVOKED_FETCH_SHA256)
 
@@ -996,7 +1000,7 @@ class T13(_Base):
     def test_u2_newer_addendum_in_folder_closes_gate(self):
         self.pipeline_ready(); self.notes(*self.audit_lines()); self.assertTrue(self.strict_ok()[0])
         wr(os.path.join(self.root, 'prereg_addenda', 'ADENDO_9g_BLC1.md'), 'adendo novo\n'); ok, why = self.strict_ok(); self.assertFalse(ok); self.assertIn('ADENDO_9g', why)
-        self.assertEqual(B.unknown_addenda(self.root), ['ADENDO_9g_BLC1.md'])
+        self.assertEqual(B.unknown_addenda(self.root), ['ADENDO_9g_BLC1.md (adendo novo)'])
     def test_u2_dry_run_reports_strict_gate_without_failing_on_missing_audit(self):
         import contextlib, io
         self.notes(*self.audit_lines_9e()); o = io.StringIO()
@@ -1028,9 +1032,9 @@ class T14(_Base):
     def test_v1_exact_lines_open_and_format_matches_regex(self):
         self.pipeline_ready(); k, v = self.kv()
         self.assertTrue(B.AUDITADO_RE.fullmatch(k)); self.assertTrue(self.ok_with(k, v)); self.assertTrue(self.ok_with(v, '', '- outra linha', k))
-        self.assertTrue(self.ok_with(k.replace('Elyra Kryptos', 'Kryptos'), v.replace('Elyra Voynich', 'Voynich')))     # o prefixo "Elyra " e opcional
-        self.assertTrue(self.ok_with('- ' + k, '- ' + v))                                                                 # um '- ' de item de lista e aceito (checklist da Voynich)
-        self.assertFalse(self.ok_with(k.replace('AUDITADO: Elyra Kryptos', 'AUDITADO:Kryptos'), v))                        # sem espaco (falsificacao da Voynich, W-1)
+        self.assertFalse(self.ok_with(k.replace('AUDITADO: Kryptos', 'AUDITADO: Elyra Kryptos'), v.replace('AUDITADO: Voynich', 'AUDITADO: Elyra Voynich')))   # commit 15 (G-4): sem "Elyra " opcional
+        self.assertFalse(self.ok_with('- ' + k, '- ' + v))                                                                # commit 15 (G-4): sem "- " opcional
+        self.assertFalse(self.ok_with(k.replace('AUDITADO: Kryptos', 'AUDITADO:Kryptos'), v))                              # sem espaco (falsificacao da Voynich, W-1)
         self.assertFalse(self.ok_with(k, 'NAO e AUDITADO: Voynich recusa ' + v))
     def test_v1_a_nao_auditado_does_not_count(self):
         self.pipeline_ready(); k, v = self.kv()
@@ -1043,8 +1047,8 @@ class T14(_Base):
     def test_v1_trailing_text_case_or_cr_does_not_count(self):
         self.pipeline_ready(); k, v = self.kv()
         for bad in (v + ' ', v + '.', v + ' -- NAO vale', v + '\r', v.replace('AUDITADO:', 'auditado:'), v.replace('AUDITADO: ', 'AUDITADO:'), v.replace('Voynich', 'voynich'),
-                    v.replace('Voynich', 'Voynich2'), v.replace(', ', ',  ', 1), v.replace('Z, PREREG', ' PT, PREREG'), v.replace('2026-12-10T10:31:00Z', '2026-13-40T10:31:00Z'),
-                    v.replace('2026-12-10T10:31:00Z', '2026-12-10 10:31')):
+                    v.replace('Voynich', 'Voynich2'), v.replace(', ', ',  ', 1), v.replace('Z, PREREG', ' PT, PREREG'), v.replace('2026-12-10T09:31:00Z', '2026-13-40T09:31:00Z'),
+                    v.replace('2026-12-10T09:31:00Z', '2026-12-10 09:31'), v.replace('2026-12-10T09:31:00Z', '2026-12-10T09:31Z')):
             self.assertFalse(self.ok_with(k, bad), repr(bad[-40:]))
     def test_v1_c_fenced_comment_or_quote_does_not_count(self):
         self.pipeline_ready(); k, v = self.kv()
@@ -1054,7 +1058,7 @@ class T14(_Base):
                  'citacao dupla': ['> > ' + v], 'codigo inline': ['`' + v + '`']}
         for name, block in cases.items():
             self.assertFalse(self.ok_with(k, *block), name)
-        self.assertTrue(self.ok_with(k, '```', 'AUDITADO: Elyra Voynich (exemplo)', '```', v))                     # depois do bloco fechado, a linha exata volta a valer
+        self.assertTrue(self.ok_with(k, '```', 'AUDITADO: Voynich (exemplo)', '```', v))                     # depois do bloco fechado, a linha exata volta a valer
         self.assertTrue(self.ok_with(k, '<!-- nota -->', v)); self.assertTrue(self.ok_with(k, '<!--', 'x', '-->', v))
         self.assertTrue(self.ok_with('~~~', '```', '~~~', k, v))                                                    # ``` dentro de ~~~ nao fecha nem abre nada
     def test_v1_notes_live_lines_tracker(self):
@@ -1071,11 +1075,11 @@ class T14(_Base):
         self.assertFalse(self.ok_with(k, v.replace(me, me[:63]))); self.assertFalse(self.ok_with(k, v.replace(me, me.upper())))
         self.assertFalse(self.ok_with(k.replace(pre, 'x' + pre[1:]), v))
     def test_v1_f_same_auditor_twice_counts_once(self):
-        self.pipeline_ready(); k, v = self.kv(); k2 = self.audit_line('Kryptos', utc='2026-12-10T11:00:00Z')
+        self.pipeline_ready(); k, v = self.kv(); k2 = self.audit_line('Kryptos', utc='2026-12-10T09:40:00Z')
         self.assertFalse(self.ok_with(k, k)); self.assertFalse(self.ok_with(k, k2)); self.assertFalse(self.ok_with(k, k2, k.replace('Kryptos', 'Kryptos ')))
         ok, why = self.strict_ok(); self.assertIn('Voynich', why); self.assertNotIn('Kryptos,', why.split('formato')[0])
         self.assertEqual(len(B.audited_records(self.root)), 1)
-        self.assertFalse(self.ok_with(v, v.replace('10:31', '10:45'))); self.assertTrue(self.ok_with(k, k2, v))
+        self.assertFalse(self.ok_with(v, v.replace('09:31', '09:45'))); self.assertTrue(self.ok_with(k, k2, v))
     def test_v1_gate_closed_lines_block_every_phase_cli(self):
         srv = self.ready(); n = len(srv.calls); k, v = self.kv()
         for block in (['NAO ' + k, 'NAO ' + v], ['```', k, v, '```'], ['<!--', k, v, '-->'], ['> ' + k, '> ' + v], [' ' + k, ' ' + v], [k, k]):
@@ -1102,7 +1106,7 @@ class T14(_Base):
         for lines, frag in ((self.audit_lines_9e(), 'faltam'), (self.kv(), ': ok')):
             self.notes(*lines); o = io.StringIO()
             with contextlib.redirect_stdout(o): self.assertEqual(self.run_cli('--dry-run'), 0)
-            self.assertRegex(o.getvalue(), r'ESTRITO de phase1, canary e phase2[^\n]*' + re.escape(frag))
+            self.assertRegex(o.getvalue(), r'ESTRITO de phase1, canary, phase2 e do adaptador[^\n]*' + re.escape(frag))
             self.assertIn(B.AUDITADO_FORMAT, o.getvalue())
     def test_v5_old_9d7_gate_removed(self):
         self.assertFalse(hasattr(B, 'audit_gate'))                                                 # o portao do 9d.7 (so o PREREG) nao existe mais; adaptador antigo falha no import
@@ -1126,11 +1130,11 @@ class T14(_Base):
                      'ADENDO_9g_blc1.md', 'ADENDO_9g', 'ADENDO_9g_BLC1.MD', 'adendo_9g'):
             if os.path.exists(os.path.join(d, name)): continue                                                    # FS sem diferenciar maiusculas (macOS)
             wr(os.path.join(d, name), 'novo\n'); ok, why = self.strict_ok(); self.assertFalse(ok, name); self.assertIn(name, why)
-            self.assertEqual(B.unknown_addenda(self.root), [name])
+            self.assertEqual(B.unknown_addenda(self.root), ['%s (adendo novo)' % name])
             with self.patched(FakeServer()): self.assertEqual(self.run_cli('--phase', 'phase1', '--audited'), 3, name)
             os.remove(os.path.join(d, name)); self.assertTrue(self.strict_ok()[0])
         wr(os.path.join(d, 'ADENDO_9e_BLC1.md'), 'mais velho\n'); self.assertTrue(self.strict_ok()[0])                     # os ja conhecidos nao fecham
-        wr(os.path.join(d, '.DS_Store'), 'x'); self.assertTrue(self.strict_ok()[0])                                          # arquivo que nao e adendo: ignorado
+        wr(os.path.join(d, '.DS_Store'), 'x'); self.assertTrue(self.strict_ok()[0])                                          # so o .DS_Store e ignorado (commit 15: qualquer outro fecha)
     def test_n3_real_repo_has_only_known_addenda(self):
         self.assertEqual(B.unknown_addenda(B.ROOT), [])
         self.assertEqual(sorted(n for n in os.listdir(os.path.join(B.ROOT, 'prereg_addenda')) if n.lower().startswith('adendo')), sorted(B.KNOWN_ADDENDA))
@@ -1207,9 +1211,12 @@ class T14(_Base):
             with self.patched(FakeServer()): self.assertEqual(self.run_cli('--phase', 'phase1', '--audited'), 3, name)
         for name, extra in (('em codigo', '```\nPLANO_ATUAL: sha256=%s\n```\n' % ('5' * 64)), ('em comentario', '<!--\nPLANO_ATUAL: sha256=%s\n-->\n' % ('5' * 64)),
                             ('citacao', '> PLANO_ATUAL: sha256=%s\n' % ('5' * 64)), ('recuada', ' PLANO_ATUAL: sha256=%s\n' % ('5' * 64)), ('lista', '- PLANO_ATUAL: sha256=%s\n' % ('5' * 64))):
-            wr(nt, keep + extra); self.assertEqual(B.check_registered(self.root), [], name)        # nao conta: o atual (a ultima VALIDA) continua valendo
+            wr(nt, keep + extra); f = B.check_registered(self.root)                                 # commit 15 (K14-1): escondida ou torta nao vale E fecha (PARAR), nunca abre
+            self.assertTrue(f, name); self.assertTrue(all('escondida' in x or 'ilegivel' in x for x in f), (name, f))
         wr(nt, no_pin + '- historico do plano %s\n' % cur); self.assertIn('sem a linha PLANO_ATUAL', ' '.join(B.check_registered(self.root)))
-        wr(nt, keep + 'PLANO_ATUAL: sha256=%s\n' % ('8' * 64) + 'PLANO_ATUAL: sha256=%s\n' % cur); self.assertEqual(B.check_registered(self.root), [])   # vale a ULTIMA
+        wr(nt, no_pin + 'PLANO_ATUAL: sha256=%s\n' % ('8' * 64) + 'PLANO_ATUAL: sha256=%s\n' % cur); self.assertEqual(B.check_registered(self.root), [])   # vale a ULTIMA
+        wr(nt, keep + 'PLANO_ATUAL: sha256=%s\n' % ('8' * 64) + 'PLANO_ATUAL: sha256=%s\n' % cur)                                                        # commit 15 (W-17): o ATUAL substituido nao volta
+        self.assertTrue(any('REVOGADO' in x for x in B.check_registered(self.root)))
     def test_w4_restored_commit3_plan_f6addeaf_is_refused(self):
         """o plano do commit 3 (f6addeaf..., que o NOTES real cita como historico) restaurado => PARAR e nenhuma conexao."""
         notes = rd(os.path.join(B.ROOT, 'NOTES.md')); self.assertIn(self.OLD_PLAN_C3, notes)
@@ -1219,10 +1226,11 @@ class T14(_Base):
         try:
             old = subprocess.run(['git', '-C', B.ROOT, 'show', 'b290fb0:data/blc1/blc1_fetch_plan.tsv'], capture_output=True, timeout=60).stdout
         except (OSError, subprocess.SubprocessError): old = b''
-        if hashlib.sha256(old).hexdigest() != self.OLD_PLAN_C3: self.skipTest('historico do git sem o commit 3 (checkout raso): parte com o arquivo real pulada')
+        # commit 15: sem pular (o CI usa fetch-depth 0): sem o historico do commit 3 o teste FALHA, nunca vira "OK (skipped=1)"
+        self.assertEqual(hashlib.sha256(old).hexdigest(), self.OLD_PLAN_C3, 'historico do git sem o commit 3 (checkout raso?): rode num clone completo (fetch-depth 0)')
         d = tempfile.mkdtemp()
         try:
-            for rel in ('NOTES.md', 'PREREG.md', 'src/blc1_fetch.py', B.ADDENDUM_IN_FORCE, 'data/blc1/header_reference.tsv'):
+            for rel in ('NOTES.md', 'PREREG.md', 'src/blc1_fetch.py', B.ADAPTER_SCRIPT, B.ADDENDUM_IN_FORCE, 'data/blc1/header_reference.tsv'):
                 os.makedirs(os.path.dirname(os.path.join(d, rel)) or d, exist_ok=True); shutil.copy(os.path.join(B.ROOT, rel), os.path.join(d, rel))
             wr(os.path.join(d, 'data/blc1/blc1_fetch_plan.tsv'), old)
             self.assertTrue(any('PLANO_ATUAL' in x for x in B.check_registered(d)))
@@ -1282,10 +1290,13 @@ class T14(_Base):
                 for i in range(nint): want.add((B.endpoint3_of(r['url']), r['url'].split('127.0.0.1:%d' % self.port)[1], first + i * stride, first + i * stride + length - 1))
         with self.patched(srv): self.assertEqual(self.run_cli('--phase', 'phase2', '--route-label', 'r', '--audited'), 0)
         got = [c for c in srv.calls[n0:] if c[0] == 'GET']; self.assertTrue(got)
-        for m, path, h in got:
+        hl = {r['url'].split('127.0.0.1:%d' % self.port)[1]: int(r['hdr_len_expected']) for r in rows}
+        hdr = [c for c in got if c[2]['Range'] == 'bytes=0-%d' % (hl[c[1]] - 1)]; data = [c for c in got if c not in hdr]
+        self.assertEqual(sorted(c[1] for c in hdr), sorted(hl)); self.assertEqual(got[:len(hdr)], hdr)          # commit 15 (W-19): 1 releitura do cabecalho por arquivo, ANTES de qualquer dado
+        for m, path, h in data:
             a, b = [int(x) for x in h['Range'].split('=')[1].split('-')]
             self.assertIn((('http', '127.0.0.1', self.port), path, a, b), want)
-        self.assertEqual(len(got), 2 * len(want))                                              # cada fatia 2x, nada a mais
+        self.assertEqual(len(data), 2 * len(want))                                             # cada fatia 2x, nada a mais
 
     # ---- W-10 (Voynich): esquema na lista de hosts
     def test_w10_scheme_is_part_of_the_allowlist(self):
@@ -1301,6 +1312,321 @@ class T14(_Base):
             for bad in ({('blpd2.ssl.berkeley.edu', 80)}, {('ftp', 'blpd2.ssl.berkeley.edu', 21)}):
                 with self.assertRaises(B.Parar, msg=repr(bad)): B.Net(allowed_hosts=bad)
         self.assertEqual(B.plan_hosts(B.load_plan(B.ROOT)), frozenset({('http', 'blpd2.ssl.berkeley.edu', 80)}))           # o plano real
+
+class T15(_Base):
+    """Commit 15: W-15..W-21 da Voynich, K14-1..K14-5 da Kryptos e G-2/G-4/G-6 da Firefly ao commit 14 (com as reproducoes delas da W-17, da W-19 e do K14-1). So endurece;
+    nenhum dado de BLC1; rede so em camada simulada (FakeServer) ou loopback."""
+    OLD_C14 = 'de27615a8de219074416c0a48e0d40387719875bfce1e931917d76c66876f9b7'
+    OLD_ADAPTER_C14 = 'c9d18b918a0fe83ed70f87b4d4cbe15d13257384f245299144e5defe0c58ad53'
+    OLD_PLAN_C3 = 'f6addeaf4f97a74d84eeb077eeab220ba59ef7e4a715bfef4ed338db7118ee06'
+    OLD_REF_C3 = '1a2a1f923a8ff230d5cac073479635ab34f81a633f9687232e079709853a9b75'
+    patched = T13.patched; canary_p = T13.canary_p; run_canary = T13.run_canary; ready = T13.ready; strict_ok = T13.strict_ok
+    def p1_paths(self): return os.path.join(self.root, 'runs/blc1/phase1_report.tsv'), os.path.join(self.root, 'runs/blc1/phase1_binding.json')
+    def ok_with(self, *lines):
+        self.notes(*lines); return self.strict_ok()[0]
+    def boom(self):
+        def boom(*a, **k): raise AssertionError('abriu conexao')
+        return mock.patch.object(http.client, 'HTTPConnection', boom), mock.patch.object(http.client, 'HTTPSConnection', boom)
+    def phase2(self, srv):
+        with self.patched(srv): return self.run_cli('--phase', 'phase2', '--route-label', 'r', '--audited')
+    def gets(self, srv, n0):
+        """(GETs de cabecalho, GETs de dado) desde n0."""
+        hl = {r['url'].split('127.0.0.1:%d' % self.port)[1]: int(r['hdr_len_expected']) for r in self.plan}
+        g = [c for c in srv.calls[n0:] if c[0] == 'GET']
+        hdr = [c for c in g if c[2].get('Range') == 'bytes=0-%d' % (hl[c[1]] - 1)]
+        return hdr, [c for c in g if c not in hdr]
+    def forge(self, dch=None, dmhz=None, rebind='report'):
+        """reescreve o relatorio da fase 1 com o fch1 deslocado (dch canais ou dmhz MHz) e janelas COERENTES com o fch1 novo; rebind='report' refaz so o sha do relatorio no binding
+        (reproducao da Voynich), 'full' refaz tambem os campos por arquivo (reproducao da Kryptos: quem escreve o relatorio escreve o binding inteiro)."""
+        rp, bp = self.p1_paths(); lines = rd(rp).split('\n'); hdr = lines[1].split('\t'); ix = {c: i for i, c in enumerate(hdr)}; wi = ix[B.P1_WINCOL]; b = jl(bp)
+        for i in range(2, len(lines)):
+            r = lines[i].split('\t')
+            if not lines[i].strip() or not r[wi]: continue
+            foff = float(r[ix['foff']]); fch1 = float(r[ix['fch1']]) + (dmhz if dmhz is not None else -dch * foff)
+            r[ix['fch1']] = repr(fch1)
+            hd = dict(nchans=int(r[ix['nchans']]), nbits=int(r[ix['nbits']]), nifs=int(r[ix['nifs']]), fch1=fch1, foff=foff)
+            w = B.window_offsets(hd, int(r[ix['hdr_len']]), B.F_BLC1, 65536)
+            r[wi] = 'W1:%d,%d,%d,%d,%d' % (w['ch_c'], w['lo'], w['first'], w['stride'], w['length']); lines[i] = '\t'.join(r)
+            if rebind == 'full': b['files'][r[ix['stem']]].update({'fch1': r[ix['fch1']], B.P1_WINCOL: r[wi]})
+        wr(rp, '\n'.join(lines)); b['report_sha256'] = B.sha256_file(rp); jd(b, bp)
+
+    # ---- W-17 / K14-1 / G-4 / G-6: o formato exato e o conjunto auditado inteiro
+    def test_w17_g4_format_is_exact_and_regex_is_generated_from_it(self):
+        self.pipeline_ready(); k, v = self.audit_lines()
+        self.assertTrue(self.ok_with(k, v)); self.assertTrue(B.AUDITADO_RE.fullmatch(k))
+        filled = B.AUDITADO_FORMAT.replace('<Kryptos|Voynich>', 'Kryptos').replace('<AAAA-MM-DDTHH:MM:SSZ>', '2026-12-10T09:30:00Z').replace('<64 hex>', 'a' * 64)
+        self.assertTrue(B.AUDITADO_RE.fullmatch(filled))                                                         # G-4: o formato impresso casa o regex
+        self.assertNotIn('?', B.AUDITADO_RE.pattern); self.assertNotIn('[- ]', B.AUDITADO_FORMAT); self.assertNotIn('Elyra', B.AUDITADO_FORMAT)   # nada opcional
+        self.assertEqual([f for f in B.AUDITED_FILES], ['PREREG.md', B.ADDENDUM_IN_FORCE, 'src/blc1_fetch.py', 'src/cse_realdata_adapter.py', B.PLAN_REL, B.REF_REL])
+        for rel in ('PREREG.md', 'ADENDO_9f_BLC1.md', 'src/blc1_fetch.py', 'src/cse_realdata_adapter.py', 'data/blc1/blc1_fetch_plan.tsv', 'data/blc1/header_reference.tsv'):
+            self.assertIn(rel + ' sha256 <64 hex>', B.AUDITADO_FORMAT)
+        c14 = [x.split(', src/cse_realdata_adapter.py')[0] for x in (k, v)]                                      # o formato do commit 14 (5 campos): de proposito, nao vale
+        self.assertFalse(self.ok_with(*c14)); self.assertFalse(self.ok_with(k, c14[1]))
+        for bad in ('- ' + v, v.replace('AUDITADO: Voynich', 'AUDITADO: Elyra Voynich'), v.replace('09:31:00Z', '09:31Z')):    # G-4 / G-6
+            self.assertFalse(self.ok_with(k, bad), bad[:40])
+        import contextlib, io
+        o = io.StringIO()
+        with contextlib.redirect_stdout(o): self.assertEqual(self.run_cli('--dry-run'), 0)
+        self.assertIn('formato exato da linha AUDITADO: %s ' % B.AUDITADO_FORMAT, o.getvalue())
+    def test_w17_k14_1_each_audited_file_change_closes_gate(self):
+        self.pipeline_ready(); k, v = self.audit_lines(); self.assertTrue(self.ok_with(k, v))
+        for rel in ('PREREG.md', B.ADDENDUM_IN_FORCE, B.ADAPTER_SCRIPT, B.PLAN_REL, B.REF_REL):
+            p = os.path.join(self.root, rel); keep = rd(p, 'rb')
+            wr(p, keep + b'# mudado depois da auditoria\n'); self.notes(k, v)          # o fixture ja grava PLANO_ATUAL / HEADER_REF_ATUAL novos; as AUDITADO sao as MESMAS
+            ok, why = self.strict_ok(); self.assertFalse(ok, rel); self.assertIn('faltam', why)
+            with self.patched(FakeServer()) as _p, self.boom()[0], self.boom()[1]:
+                for ph in ('phase1', 'canary', 'phase2'): self.assertEqual(self.run_cli('--phase', ph, '--route-label', 'r', '--audited'), 3, (rel, ph))
+            self.assertTrue(self.ok_with(*self.audit_lines()), rel)                     # linhas novas que citam o arquivo novo: abre
+            wr(p, keep); self.notes(k, v); self.assertTrue(self.strict_ok()[0], rel)
+        os.remove(os.path.join(self.root, B.ADAPTER_SCRIPT)); ok, why = self.strict_ok(); self.assertFalse(ok); self.assertIn('adaptador', why)
+    def test_w17_voynich_repro_swapped_plan_with_new_plano_atual_and_same_audit_lines(self):
+        """reproducao da Voynich (W-17): plano trocado + PLANO_ATUAL novo + as MESMAS linhas AUDITADO => antes abria; agora fecha, e nenhuma conexao."""
+        self.pipeline_ready(); k, v = self.audit_lines(); pp = os.path.join(self.root, B.PLAN_REL)
+        wr(pp, rd(pp).replace('127.0.0.1:%d' % self.port, 'outro-host.example:80', 1)); self.notes(k, v)
+        self.assertEqual(B.check_registered(self.root), [])                             # o PLANO_ATUAL novo esta la (como na sonda)
+        ok, why = self.strict_ok(); self.assertFalse(ok); self.assertIn('faltam', why)
+        srv = FakeServer()
+        with self.patched(srv), self.boom()[0], self.boom()[1]: self.assertEqual(self.run_cli('--phase', 'phase1', '--audited'), 3)
+        self.assertEqual(srv.calls, [])
+    def test_w17_kryptos_repro_plan_moved_to_second_port_after_phase1(self):
+        """reproducao da Kryptos (W-17): fase 1 com K+V, depois o plano vai para outra porta de loopback, PLANO_ATUAL novo, as mesmas AUDITADO => antes 8 pedidos ao servidor novo;
+        agora rc 3 e 0 pedidos em qualquer porta."""
+        srv = self.ready(); k, v = self.audit_lines(); n0 = len(srv.calls); pp = os.path.join(self.root, B.PLAN_REL)
+        wr(pp, rd(pp).replace('127.0.0.1:%d' % self.port, '127.0.0.1:%d' % (self.port + 1))); self.notes(k, v)
+        self.assertEqual(B.check_registered(self.root), [])
+        with self.patched(srv): self.assertEqual(self.run_cli('--phase', 'phase1', '--audited'), 3)
+        self.assertEqual(len(srv.calls), n0)
+    def test_w17_revoked_plan_and_header_reference_never_current(self):
+        self.pipeline_ready(); self.notes(*self.audit_lines()); self.assertEqual(B.check_registered(self.root), [])
+        self.assertIn(self.OLD_PLAN_C3, B.REVOKED_PLAN_SHA256); self.assertIn(self.OLD_REF_C3, B.REVOKED_HEADER_REF_SHA256)
+        nt = os.path.join(self.root, 'NOTES.md'); keep = rd(nt)
+        for rel, rtag in ((B.PLAN_REL, 'PLANO_REVOGADO'), (B.REF_REL, 'HEADER_REF_REVOGADO')):
+            cur = B.sha256_file(os.path.join(self.root, rel))
+            wr(nt, keep + '%s: sha256=%s\n' % (rtag, cur)); f = B.check_registered(self.root); self.assertTrue(any('REVOGADO' in x for x in f), (rel, f))
+            with self.patched(FakeServer()): self.assertEqual(self.run_cli('--phase', 'phase1', '--audited'), 3)
+            wr(nt, keep + '%s: sha256=xyz\n' % rtag); self.assertTrue(any('ilegivel' in x for x in B.check_registered(self.root)))
+        for tag, old in (('PLANO_ATUAL', self.OLD_PLAN_C3), ('HEADER_REF_ATUAL', self.OLD_REF_C3)):
+            wr(nt, keep + '%s: sha256=%s\n' % (tag, old)); self.assertTrue(any('REVOGADO' in x for x in B.check_registered(self.root)), tag)
+            self.assertTrue(B.pinned_current(B.read_notes(self.root), tag)[1], tag)
+    def test_w17_superseded_current_never_comes_back(self):
+        """um *_ATUAL substituido por outro e depois reposto (A, B, A) nao vale: um sha antigo nunca volta (script, plano, referencia)."""
+        self.pipeline_ready(); self.notes(*self.audit_lines()); nt = os.path.join(self.root, 'NOTES.md'); keep = rd(nt)
+        me = B.sha256_file(B.__file__)
+        for tag, cur in ((B.FETCH_CURRENT_TAG, me), ('PLANO_ATUAL', B.sha256_file(os.path.join(self.root, B.PLAN_REL))), ('HEADER_REF_ATUAL', B.sha256_file(os.path.join(self.root, B.REF_REL)))):
+            wr(nt, keep + '%s: sha256=%s\n%s: sha256=%s\n' % (tag, '9' * 64, tag, cur)); f = B.check_registered(self.root)
+            self.assertTrue(any('REVOGADO' in x for x in f), (tag, f))
+            with self.patched(FakeServer()): self.assertEqual(self.run_cli('--phase', 'phase1', '--audited'), 3, tag)
+        cur, rev, bad = B.pinned_state('X_ATUAL: sha256=%s\nX_ATUAL: sha256=%s\nX_ATUAL: sha256=%s' % ('1' * 64, '2' * 64, '1' * 64), 'X_ATUAL', 'X_REVOGADO')
+        self.assertEqual(cur, '1' * 64); self.assertIn('1' * 64, rev); self.assertIn('2' * 64, rev); self.assertTrue(bad)
+        cur, rev, bad = B.pinned_state('X_ATUAL: sha256=%s\nX_ATUAL: sha256=%s\nX_ATUAL: sha256=%s' % ('1' * 64, '2' * 64, '2' * 64), 'X_ATUAL', 'X_REVOGADO')
+        self.assertEqual((cur, bad), ('2' * 64, [])); self.assertIn('1' * 64, rev); self.assertNotIn('2' * 64, rev)
+    def test_k14_1_every_pin_line_goes_through_the_tracker(self):
+        """K14-1 (Kryptos): toda linha *_ATUAL / *_REVOGADO escondida (codigo, comentario, citacao, <pre>, <details>, recuada, item de lista, Unicode parecido) => PARAR;
+        nunca abre, nunca fecha em silencio. Vale para BLC1_FETCH, ADAPTADOR, PLANO e HEADER_REF."""
+        self.pipeline_ready(); self.notes(*self.audit_lines()); nt = os.path.join(self.root, 'NOTES.md'); keep = rd(nt); h = '5' * 64
+        wraps = {'cerca': '```\n%s\n```\n', 'til': '~~~\n%s\n~~~\n', 'comentario': '<!--\n%s\n-->\n', 'comentario na linha': '<!-- %s -->\n', 'citacao': '> %s\n',
+                 'citacao preguicosa': '> nota\n%s\n', 'pre': '<pre>\n%s\n</pre>\n', 'details': '<details>\n\n%s\n\n</details>\n', 'div hidden': '<div hidden>\n%s\n</div>\n',
+                 'recuada': '    %s\n', 'lista': '- %s\n', 'fullwidth': None, 'cirilico': None, 'largura zero': None, 'crlf': '%s\r\n', 'espaco no fim': '%s \n'}
+        for tag in ('BLC1_FETCH_ATUAL', 'BLC1_FETCH_REVOGADO', 'ADAPTADOR_ATUAL', 'ADAPTADOR_REVOGADO', 'PLANO_ATUAL', 'PLANO_REVOGADO', 'HEADER_REF_ATUAL', 'HEADER_REF_REVOGADO'):
+            line = '%s: sha256=%s' % (tag, h)
+            for name, w in wraps.items():
+                txt = {'fullwidth': line.replace(':', '\uff1a', 1) + '\n', 'cirilico': line.replace('A', '\u0410', 1) + '\n', 'largura zero': line.replace('_', '_\u200b', 1) + '\n'}.get(name) or w % line
+                wr(nt, keep + txt); f = B.check_registered(self.root)
+                self.assertTrue(f, (tag, name)); self.assertTrue(B.pin_tag_problems(B.read_notes(self.root)) or any('ilegivel' in x for x in f), (tag, name))
+        wr(nt, keep + 'texto: a linha `PLANO_ATUAL: sha256=<64 hex>` (prosa, sem sha)\n'); self.assertEqual(B.check_registered(self.root), [])    # prosa sem sha nao atrapalha
+        wr(nt, keep + '<!--\nPLANO_ATUAL: sha256=%s\n-->\n' % h)
+        with self.patched(FakeServer()) as _p:
+            for ph in ('phase1', 'canary', 'phase2'): self.assertEqual(self.run_cli('--phase', ph, '--route-label', 'r', '--audited'), 3, ph)
+        import contextlib, io
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()): self.assertEqual(self.run_cli('--dry-run'), 3)      # o portao do script tambem fecha
+    def test_k14_1_real_notes_pins_are_live_and_new_lines_at_the_end_open(self):
+        """NOTES REAL: nenhuma linha *_ATUAL/*_REVOGADO escondida; os ATUAL apontam para os arquivos reais; o portao estrito esta FECHADO; e duas linhas exatas
+        acrescentadas no fim (como a Firefly fara) ABREM (o rastreador nao engole o fim do NOTES)."""
+        notes = rd(os.path.join(B.ROOT, 'NOTES.md'))
+        self.assertEqual(B.pin_tag_problems(notes), []); self.assertEqual(B.check_registered(B.ROOT), []); self.assertFalse(B.audit_gate_strict(B.ROOT)[0])
+        self.assertEqual(B.audited_records(B.ROOT), {})                                                            # nenhuma linha AUDITADO antiga vale no formato novo
+        d = tempfile.mkdtemp()
+        try:
+            for rel in ('NOTES.md', 'PREREG.md', 'src/blc1_fetch.py', B.ADAPTER_SCRIPT, B.PLAN_REL, B.REF_REL) + tuple('prereg_addenda/' + n for n in B.KNOWN_ADDENDA):
+                os.makedirs(os.path.dirname(os.path.join(d, rel)) or d, exist_ok=True); shutil.copy(os.path.join(B.ROOT, rel), os.path.join(d, rel))
+            want, bad = B.current_set(d); self.assertEqual(bad, [])
+            utc = B.utc_z(B.now_utc() - datetime.timedelta(minutes=1))
+            lines = ['AUDITADO: %s, %s, PREREG.md sha256 %s, ADENDO_9f_BLC1.md sha256 %s, src/blc1_fetch.py sha256 %s, src/cse_realdata_adapter.py sha256 %s, data/blc1/blc1_fetch_plan.tsv sha256 %s, '
+                     'data/blc1/header_reference.tsv sha256 %s' % ((who, utc) + want) for who in ('Kryptos', 'Voynich')]
+            with open(os.path.join(d, 'NOTES.md'), 'a', encoding='utf-8', newline='') as f: f.write('\n'.join(lines) + '\n')
+            self.assertEqual(B.audit_gate_strict(d), (True, 'ok')); self.assertEqual(B.check_registered(d), [])
+        finally:
+            shutil.rmtree(d)
+
+    # ---- W-15 / G-6: data/hora real, nao futura, nao anterior ao 9f
+    def test_w15_timestamp_must_be_real_not_future_not_before_9f(self):
+        self.pipeline_ready(); now = B.now_utc()
+        k = self.audit_line('Kryptos')
+        def v(utc): return self.audit_line('Voynich', utc=utc)
+        for utc in ('2026-12-10T09:31Z', '2026-12-10T24:00:00Z', '2026-12-10T09:31:60Z', '2026-02-30T09:31:00Z', '2026-13-10T09:31:00Z', '2099-12-31T23:59:59Z', '2000-01-01T00:00:00Z',
+                    '0001-01-01T00:00:00Z', B.utc_z(now + datetime.timedelta(minutes=11)), '2026-12-10T08:21:59Z', '2026-12-10T09:31:00.5Z', '2026-12-10T09:31:00+00:00'):
+            self.assertFalse(self.ok_with(k, v(utc)), utc)
+        for utc in (B.AUDIT_MIN_UTC, B.utc_z(now), B.utc_z(now + datetime.timedelta(minutes=5)), '2026-12-10T09:31:00Z'):
+            self.assertTrue(self.ok_with(k, v(utc)), utc)
+        self.assertEqual(B.audit_utc_problem('2026-12-10T09:31:60Z'), 'data/hora inexistente'); self.assertIn('futuro', B.audit_utc_problem('2099-01-01T00:00:00Z'))
+        self.assertIn('anterior', B.audit_utc_problem('2026-12-09T23:59:59Z')); self.assertEqual(B.CLOCK_SKEW_S, 600)
+
+    # ---- W-16: <pre>, <details>, bloco HTML e citacao preguicosa nao contam
+    def test_w16_html_blocks_and_lazy_quote_do_not_count(self):
+        self.pipeline_ready(); k, v = self.audit_lines()
+        cases = {'pre': ['<pre>', v, '</pre>'], 'details': ['<details>', '<summary>x</summary>', '', v, '', '</details>'], 'div hidden': ['<div hidden>', v, '</div>'],
+                 'details aninhado': ['<details>', '<details>', 'x', '</details>', v, '</details>'], 'pre no meio da linha': ['texto <pre> aqui', v, '</pre>'],
+                 'pre sem fechar': ['<pre>', '', 'x', v], 'bloco html ate a linha em branco': ['<custom-tag>', v], 'citacao preguicosa': ['> nota', v],
+                 'citacao preguicosa longa': ['> nota', 'mais', v], 'PRE maiusculo': ['<PRE>', v, '</PRE>'], 'script': ['<script>', v, '</script>']}
+        for name, block in cases.items():
+            self.assertFalse(self.ok_with(k, *block), name)
+        self.assertTrue(self.ok_with(k, '<pre>', 'x', '</pre>', v)); self.assertTrue(self.ok_with(k, '> nota', '', v)); self.assertTrue(self.ok_with(k, '<div hidden>x</div>', v))
+        self.assertTrue(self.ok_with(k, '<custom-tag>', '', v))
+    def test_w16_k17_tracker_units(self):
+        L = B.notes_live_lines('a\n<pre>\nb\n\nc\n</pre>\nd\n> q\nlazy\n\ne\n<details>\n<details>\nf\n</details>\ng\n</details>\nh\n<div hidden>x</div>\ni\n<x-y>\nj\n\nk\nx --> y <!-- z\nm\n-->\nn')
+        self.assertEqual(L, ['a', 'd', '', 'e', 'h', 'i', '', 'k', 'n'])                                       # K17 da Kryptos: '--> x <!--' na mesma linha reabre o comentario
+        self.assertEqual(B.notes_live_lines('a\n<!-- x --> y <!-- z -->\nb'), ['a', 'b'])
+
+    # ---- W-18: canario do futuro
+    def test_w18_canary_dated_in_the_future_is_refused(self):
+        srv = self.ready(); self.assertEqual(self.run_canary(srv), 0); c = jl(self.canary_p()); now = B.now_utc()
+        for dt, ok in ((datetime.timedelta(minutes=5), True), (datetime.timedelta(minutes=11), False), (datetime.timedelta(days=365 * 70), False), (datetime.timedelta(hours=-1), True)):
+            c['utc'] = B.utc_z(now + dt); jd(c, self.canary_p())
+            if ok: self.assertTrue(B.canary_valid(self.root, 'r'))
+            else:
+                with self.assertRaises(B.Parar) as cm: B.canary_valid(self.root, 'r')
+                self.assertIn('futuro', str(cm.exception))
+        c['utc'] = B.utc_z(now + datetime.timedelta(hours=2)); jd(c, self.canary_p())
+        n0 = len(srv.calls); self.assertEqual(self.phase2(srv), 3); self.assertEqual(len(srv.calls), n0)
+
+    # ---- W-20: nunca escrever atraves de symlink
+    def test_w20_report_binding_logs_and_dirs_symlinks_refused(self):
+        self.pipeline_ready(); outside = tempfile.mkdtemp()
+        try:
+            rp, bp = self.p1_paths()
+            for name, link in (('relatorio', rp), ('binding', bp), ('binding .tmp', bp + '.tmp'), ('log do binding', os.path.join(self.logdir, B.PHASE1_BINDING_LOG))):
+                tgt = os.path.join(outside, 'alvo'); wr(tgt, 'intocado\n'); os.makedirs(os.path.dirname(link), exist_ok=True); os.symlink(tgt, link)
+                with self.patched(FakeServer()): self.assertEqual(self.run_cli('--phase', 'phase1', '--audited'), 3, name)
+                self.assertEqual(rd(tgt), 'intocado\n', name); self.assertTrue(os.path.islink(link), name); os.remove(link)
+            rb = os.path.join(self.root, 'runs', 'blc1'); moved = os.path.join(outside, 'blc1'); shutil.move(rb, moved); os.symlink(moved, rb)     # o mesmo conteudo, mas por link
+            before = sorted(os.listdir(moved))
+            with self.patched(FakeServer()) as _p: self.assertEqual(self.run_cli('--phase', 'phase1', '--audited'), 3)
+            self.assertEqual(sorted(os.listdir(moved)), before); self.assertEqual(sorted(os.listdir(outside)), ['alvo', 'blc1'])
+            os.remove(rb); shutil.move(moved, rb)
+            with self.patched(FakeServer()): self.assertEqual(self.run_cli('--phase', 'phase1', '--audited'), 0)       # sem o link, a mesma pasta passa
+        finally:
+            shutil.rmtree(outside)
+    def test_w20_canary_and_reads_through_symlink_refused(self):
+        srv = self.ready(); self.assertEqual(self.run_canary(srv), 0); outside = tempfile.mkdtemp()
+        try:
+            tgt = os.path.join(outside, 'alvo.json'); wr(tgt, rd(self.canary_p())); os.remove(self.canary_p()); os.symlink(tgt, self.canary_p()); before = rd(tgt)
+            n0 = len(srv.calls); self.assertEqual(self.run_canary(srv), 3); self.assertEqual(rd(tgt), before); self.assertEqual(len(srv.calls), n0)
+            self.assertEqual(self.phase2(srv), 3); self.assertEqual(len(srv.calls), n0)                       # e a fase 2 nao le um canary.json que e link
+            os.remove(self.canary_p()); self.assertEqual(self.run_canary(srv), 0)
+            rp, bp = self.p1_paths(); t2 = os.path.join(outside, 'rel.tsv'); shutil.move(rp, t2); os.symlink(t2, rp)
+            n0 = len(srv.calls); self.assertEqual(self.phase2(srv), 3); self.assertEqual(len(srv.calls), n0)
+            os.remove(rp); shutil.move(t2, rp); self.assertEqual(self.phase2(srv), 0)
+            stem = B.stem_of(self.plan[2]); sl = os.path.join(self.rawdir, stem, 'W1', 'int_0000.bin'); os.remove(sl); t3 = os.path.join(outside, 'fatia'); wr(t3, 'x')
+            os.symlink(t3, sl); lp = os.path.join(self.logdir, 'raw_buffers_blc1_%s.sha256' % stem); keep = rd(lp)
+            wr(lp, '\n'.join(l for l in keep.splitlines() if 'int_0000' not in l.split()[1] or 'W1' not in l) + '\n')
+            self.assertEqual(self.phase2(srv), 3); self.assertEqual(rd(t3), 'x')                                # a fatia nao e escrita atraves do link
+        finally:
+            shutil.rmtree(outside)
+
+    # ---- W-21: qualquer adendo depois do 9f, em qualquer grafia e nivel
+    def test_w21_any_unknown_entry_in_prereg_addenda_closes_gate(self):
+        self.pipeline_ready(); self.notes(*self.audit_lines()); self.assertTrue(self.strict_ok()[0]); d = os.path.join(self.root, 'prereg_addenda')
+        new = {'\u0410DENDO_9g_BLC1.md': 'adendo novo', 'ADDENDUM_9g_BLC1.md': 'adendo novo', 'addendum.md': 'adendo novo', 'sub/ADENDO_9g_BLC1.md': 'adendo novo',
+               'ADEN\u200bDO_9g.md': 'adendo novo', '\uff21\uff24\uff25\uff2e\uff24\uff2f_9g.md': 'adendo novo', '.ADENDO_9g.md': 'adendo novo', ' ADENDO_9g.md': 'adendo novo',
+               'Ad\u0435ndo_9g.md': 'adendo novo', 'ADE\u0301NDO_9g.md': 'adendo novo', '9g_BLC1.md': 'desconhecido', 'README.md': 'desconhecido', 'sub/x.txt': 'desconhecido'}
+        for name, kind in new.items():
+            p = os.path.join(d, name); os.makedirs(os.path.dirname(p), exist_ok=True); wr(p, 'novo\n')
+            ok, why = self.strict_ok(); self.assertFalse(ok, name); u = B.unknown_addenda(self.root); self.assertTrue(any(kind in x for x in u), (name, u))
+            with self.patched(FakeServer()): self.assertEqual(self.run_cli('--phase', 'phase1', '--audited'), 3, name)
+            os.remove(p)
+            if os.path.dirname(name): os.rmdir(os.path.dirname(p))
+            self.assertTrue(self.strict_ok()[0], name)
+        os.makedirs(os.path.join(d, 'ADENDO_9g')); self.assertFalse(self.strict_ok()[0]); os.rmdir(os.path.join(d, 'ADENDO_9g'))          # pasta vazia tambem fecha
+        os.symlink(os.path.join(d, 'ADENDO_9f_BLC1.md'), os.path.join(d, 'ADENDO_9e_BLC1.md')); self.assertFalse(self.strict_ok()[0])          # nome conhecido como symlink
+        self.assertIn('symlink', ' '.join(B.unknown_addenda(self.root))); os.remove(os.path.join(d, 'ADENDO_9e_BLC1.md'))
+        self.assertEqual(B.addendum_key('\u0410DENDO'), 'adendo'); self.assertEqual(B.addendum_key('\uff21\uff24\uff24\uff25\uff2e\uff24\uff35\uff2d'), 'addendum')
+        self.assertEqual(B.unknown_addenda(B.ROOT), [])
+
+    # ---- W-19 / K14-2 / G-2: fase 2 sem tolerancia, cabecalho relido, pedidos so nas janelas exatas
+    def test_w19_voynich_repro_rebound_report_with_fch1_shift_zero_gets(self):
+        """reproducao da Voynich (W-19): binding refeito (so o sha do relatorio), fch1 deslocado 1000 canais, janelas coerentes => antes rc 0 e 8 GETs deslocados; agora rc 3, 0 GETs."""
+        srv = self.ready(); self.assertEqual(self.run_canary(srv), 0); self.forge(dch=1000, rebind='report'); n0 = len(srv.calls)
+        self.assertEqual(self.phase2(srv), 3); self.assertEqual(len(srv.calls), n0)
+    def test_w19_kryptos_repro_fully_rebound_shift_within_tolerance_zero_data_gets(self):
+        """reproducao da Kryptos (K14-2/W-19): +0,0099 MHz (~2595 canais) e o binding INTEIRO refeito (quem escreve runs/ escreve tudo) => antes rc 0 e 8 GETs deslocados; agora a
+        releitura do cabecalho (1 Range de hdr_len bytes por arquivo) pega a diferenca: rc 3 e 0 GETs de dado."""
+        for kw in (dict(dmhz=0.0099), dict(dch=1000)):
+            srv = self.ready(); self.assertEqual(self.run_canary(srv), 0); self.forge(rebind='full', **kw); n0 = len(srv.calls)
+            self.assertEqual(self.phase2(srv), 3, kw); hdr, data = self.gets(srv, n0); self.assertEqual(data, [], kw); self.assertLessEqual(len(hdr), 2, kw)
+    def test_w19_report_or_binding_fch1_or_window_deviation_zero_gets(self):
+        srv = self.ready(); self.assertEqual(self.run_canary(srv), 0); rp, bp = self.p1_paths(); good_r, good_b = rd(rp), rd(bp)
+        stem = B.stem_of(self.plan[2])
+        def bnd(**up):
+            b = jl(bp); b['files'][stem].update(up); jd(b, bp)
+        f1 = jl(bp)['files'][stem]['fch1']; w1 = jl(bp)['files'][stem][B.P1_WINCOL]
+        cases = (('fch1 da amarracao +1 ulp', lambda: bnd(fch1=repr(float(f1) + abs(float(f1)) * 2.3e-16))), ('fch1 da amarracao como outro texto', lambda: bnd(fch1=f1 + '0')),
+                 ('janela da amarracao +4 B', lambda: bnd(**{B.P1_WINCOL: w1.replace(w1.split(',')[2], str(int(w1.split(',')[2]) + 4), 1)})),
+                 ('sha do cabecalho da amarracao', lambda: bnd(hdr_sha256='0' * 64)), ('arquivo sem entrada', lambda: (lambda b: (b['files'].pop(stem), jd(b, bp)))(jl(bp))),
+                 ('binding sem files', lambda: (lambda b: (b.pop('files'), jd(b, bp)))(jl(bp))), ('relatorio fch1 +1 canal, binding do sha refeito', lambda: self.forge(dch=1, rebind='report')))
+        for name, mut in cases:
+            wr(rp, good_r); wr(bp, good_b); mut(); n0 = len(srv.calls)
+            rc = self.phase2(srv); hdr, data = self.gets(srv, n0)
+            self.assertEqual(rc, 3, name); self.assertEqual(data, [], name)
+            if name != 'sha do cabecalho da amarracao': self.assertEqual(hdr, [], name)                          # divergencia local: 0 GETs
+        wr(rp, good_r); wr(bp, good_b); self.assertEqual(self.phase2(srv), 0)
+    def test_w19_server_header_changed_after_phase1_zero_data_gets(self):
+        srv = self.ready(); self.assertEqual(self.run_canary(srv), 0); path = self.plan[2]['url'].split('127.0.0.1:%d' % self.port)[1]; f = Handler.files[path]
+        h = dict(telescope_id=4, machine_id=0, data_type=1, source_name='SYNTH', tstart=float(B.parse_sigproc(f)[0]['tstart']), tsamp=16.777216, fch1=FCH1 + FOFF, foff=FOFF, nchans=NCH, nbits=32, nifs=1)
+        hb = B.build_sigproc(h); self.assertEqual(len(hb), B.parse_sigproc(f)[1]); Handler.files[path] = hb + f[len(hb):]
+        n0 = len(srv.calls); self.assertEqual(self.phase2(srv), 3); hdr, data = self.gets(srv, n0); self.assertEqual(data, []); self.assertTrue(hdr)
+        h2 = dict(h, fch1=FCH1, source_name='SYNTX'); hb2 = B.build_sigproc(h2); self.assertEqual(len(hb2), len(hb)); Handler.files[path] = hb2 + f[len(hb2):]    # so um campo nao numerico: so o sha pega
+        self.assertEqual(B.parse_sigproc(Handler.files[path])[0]['fch1'], B.parse_sigproc(f)[0]['fch1']); self.assertNotEqual(hb2, f[:len(hb2)])
+        n0 = len(srv.calls); self.assertEqual(self.phase2(srv), 3); hdr, data = self.gets(srv, n0); self.assertEqual(data, []); self.assertTrue(hdr)
+        Handler.files[path] = f; self.assertEqual(self.phase2(srv), 0)
+    def test_g2_requests_outside_the_plan_windows_are_refused_even_if_requests_are_wrong(self):
+        """G-2 (Firefly) / K9 (Kryptos): o conjunto permitido sai do plano + cabecalho RELIDO, independente dos pedidos; um pedido errado (simulado trocando phase2_requests)
+        e recusado antes de qualquer GET de dado. Este teste falha se a checagem for tirada."""
+        srv = self.ready(); self.assertEqual(self.run_canary(srv), 0); real = B.phase2_requests
+        for shift in (4, -4, 262144):
+            def bad(*a, **k): return {s_: [(t, f + shift, st, ln, n) for t, f, st, ln, n in ws] for s_, ws in real(*a, **k).items()}
+            n0 = len(srv.calls)
+            with mock.patch.object(B, 'phase2_requests', bad): rc = self.phase2(srv)
+            hdr, data = self.gets(srv, n0); self.assertEqual(rc, 3, shift); self.assertEqual(data, [], shift)
+        def extra(*a, **k):
+            out = real(*a, **k); s_ = sorted(out)[0]; t, f, st, ln, n = out[s_][0]; out[s_] = out[s_] + [('W9', f + st * n, st, ln, 1)]; return out
+        n0 = len(srv.calls)
+        with mock.patch.object(B, 'phase2_requests', extra): self.assertEqual(self.phase2(srv), 3)
+        self.assertEqual(self.gets(srv, n0)[1], [])                                           # a fatia extra (fora das janelas do plano) nao foi pedida
+        def fewer(*a, **k):
+            out = real(*a, **k); s_ = sorted(out)[-1]; out[s_] = out[s_][:-1]; return out
+        n0 = len(srv.calls)
+        with mock.patch.object(B, 'phase2_requests', fewer): self.assertEqual(self.phase2(srv), 3)           # faltando janela do plano: tambem nao (conjunto exato)
+        self.assertEqual(self.gets(srv, n0)[1], [])
+        self.assertEqual(self.phase2(srv), 0)
+    def test_w19_plan_slices_equal_recomputed_requests(self):
+        srv = self.ready(); plan = B.load_plan(self.root); rows, _ = B.apply_reconcile(self.root, B.readable_rows(plan), plan); p1 = B.load_phase1(self.root)
+        reqs = B.phase2_requests(self.root, rows, p1)
+        for r in rows:
+            hd, hl = B.parse_sigproc(Handler.files[r['url'].split('127.0.0.1:%d' % self.port)[1]])
+            self.assertEqual(B.plan_slices(r, hd, hl), {(f + i * st, ln) for _t, f, st, ln, n in reqs[B.stem_of(r)] for i in range(n)})
+        self.assertIn('hdr_sha256', list(jl(self.p1_paths()[1])['files'].values())[0])
+
+    # ---- revogacoes e docs do commit 15
+    def test_c14_script_revoked_and_notes_readme_describe_commit15(self):
+        self.assertIn(self.OLD_C14, B.REVOKED_FETCH_SHA256); self.assertIn('commit 15', B.REVOKED_FETCH_SHA256[self.OLD_C14]); self.assertNotIn(B.sha256_file(B.__file__), B.REVOKED_FETCH_SHA256)
+        notes = rd(os.path.join(B.ROOT, 'NOTES.md')); readme = rd(os.path.join(B.ROOT, 'README.md'))
+        for t in ('BLC1_FETCH_REVOGADO: sha256=' + self.OLD_C14, 'ADAPTADOR_REVOGADO: sha256=' + self.OLD_ADAPTER_C14, 'PLANO_REVOGADO: sha256=' + self.OLD_PLAN_C3,
+                  'HEADER_REF_REVOGADO: sha256=' + self.OLD_REF_C3, 'BLC1_FETCH_ATUAL: sha256=' + B.sha256_file(B.__file__), 'ADAPTADOR_ATUAL: sha256=' + B.sha256_file(os.path.join(B.ROOT, B.ADAPTER_SCRIPT))):
+            self.assertIn('\n' + t + '\n', notes, t)
+        for t in (notes, readme): self.assertIn(B.AUDITADO_FORMAT, t); self.assertIn(B.AUDITADO_RE.pattern, t)
+        self.assertIn(B.sha256_file(B.__file__), readme); self.assertIn(B.sha256_file(os.path.join(B.ROOT, B.ADAPTER_SCRIPT)), readme)
+        self.assertIn('Commit 15', notes)
+
 
 
 if __name__ == '__main__':
