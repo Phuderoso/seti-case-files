@@ -806,3 +806,27 @@ eb37d9d4c8f877c532c4284be6db472a55842f46ce10d28fbb6f9a90d2d2bd1b  src/intermod_p
 db4110fedcd30e90cb977635afbeecab9698dac91093bdcfc6a2cee0c30791d9  src/gen_files_md.py  # C7
 9d102f90a0764c84706f581bc18c3b078e03fe902b1cf3906bcb784498566a74  src/run_signal.sh  # C7 caminho relativo
 f9e172dbda4adcafa4b918b1c197fea8fbd5a5dc10f6e9c821d3597d5ed83213  src/guarded_read.sh  # C7 caminho relativo
+40d316565af59945480599b0a8eaf90d76ae77dfa00f9ce5d1cddb1e2096aea7  PREREG.md  # commit 4: Adendo 9e
+c4bd2358e5bc76eba2a5e3cac743f9839c2ccf311f4f0fdca88683353b351fb6  prereg_addenda/ADENDO_9e_BLC1.md  # commit 4: avulso 9e
+178199f9403ba6791e62326ed20f7120eb3088f93159462c587aade06a7c079c  src/blc1_fetch.py  # commit 4: 9e + Q1/Q3/Q4/Q5 + excecao canario GET
+aba788dae55225be8bbc8464390daceb8c5fa918df7cc4be8ce978c3d8b654c2  src/cse_offcompleteness.py  # commit 4: CSE 9d.1, so sintetico
+f7c7c7855ce67e4ded296692360f58a796aaf91a41e6ad78aa7c286356587cd8  src/intermod_pair_fil.py  # commit 4: --seed so 20261209
+672e034b207fb93510e8288a971ee5c388137d6bdfc8d8096de2d82f6973295e  src/build_blc1_plan.py  # commit 4: 9e
+db49f7a53541991230537b280dd3d4f0c2881589b1a230871e3c653c26568123  tests/test_blc1_fetch.py  # commit 4
+4d0faeddd9ed88646d94bdb9f7484322ddc9cfc6f296a27bb34216f4eb85c9e4  tests/test_cse_offcompleteness.py  # commit 4
+45a88909f36717fa7e442d17220d02e25868921642f666b647f1100674780596  data/blc1/blc1_fetch_plan.tsv  # commit 4: 9e
+d5061c7c521c434f5564b76d276864b7c0a09cea6a6214a352c1707a3ef4afdc  data/blc1/header_reference.tsv  # commit 4: origem por linha (Q1)
+5a5e45e352dddb0e928cb25c436dd9e47583d132f850d16e5b8f1d207c956e7e  data/blc1/md5test/body.bin  # commit 4: teste md5 da Firefly
+9db8d92a3720c8fcbe878c4b8316a959a1e0df6b2bcd757656f261aa60e6b479  data/blc1/md5test/headers.txt  # commit 4: teste md5 da Firefly
+53ea2b79fb8677987abe77665bda0597cefe1d61e3d95351aeff585f04147a39  data/blc1/md5test/q_700_725.body  # commit 4: teste md5 da Firefly
+1229627f556df0cb9b716c36e060e6aa982adff27b79199963c1b4abe7dfe762  data/blc1/md5test/q_700_725.headers  # commit 4: teste md5 da Firefly
+7ca2e4243ceade6d976beaa5a65c8d4a7c974c40dc52e285a04f9642c00e71b3  data/blc1/md5test/q_700_725.when  # commit 4: teste md5 da Firefly
+9e5a725029b633e81dfdd51f90ddb5913bd4a7268639bf0af71a69164bea5e66  data/blc1/md5test/q_700_725.writeout  # commit 4: teste md5 da Firefly
+f9cb21e6b57a493f1f8d8a0373bf1ed2ec073422943ee57d020a549f2da31922  data/blc1/md5test/q_845_870.body  # commit 4: teste md5 da Firefly
+ce384dd6869ab019689db45b9e4f9bb0f8cc6d50a2db6e0a49b78a5d3af88962  data/blc1/md5test/q_845_870.headers  # commit 4: teste md5 da Firefly
+7ca2e4243ceade6d976beaa5a65c8d4a7c974c40dc52e285a04f9642c00e71b3  data/blc1/md5test/q_845_870.when  # commit 4: teste md5 da Firefly
+25a8621430da7a7b81f48976f67b62ff72f5e32d9580f7f88c388d35c441a9ee  data/blc1/md5test/q_845_870.writeout  # commit 4: teste md5 da Firefly
+0d328894d5f6df24065f5ffe28012b0c6054c28e0814452dfe90f18247f81471  data/blc1/md5test/when.txt  # commit 4: teste md5 da Firefly
+06044fdf3b47f89d2ccbc8dfdb040a26a029bea608021f774e6894c6a01cc51d  data/blc1/md5test/writeout.txt  # commit 4: teste md5 da Firefly
+4279c45275d72955faa3799d669aeb0be0546b199717d7d9b11f2544019847d3  tests/test_blc1_fetch.py  # commit 4: testes Q4 (200 em Range, Content-Range errado) acrescentados
+ae8547842033f64ef3b223ed76fecf54d4b1189daced7c656c5973308090454b  NOTES.md  # commit 4: secao Lacunas BLC1

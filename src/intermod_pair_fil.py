@@ -173,6 +173,8 @@ def main(argv=None):
     for p in a.files:
         h, spec = read_fil_single(p)
         sha = sha256_file(p)
+        if a.seed != SEED: raise SystemExit('PARAR 9e (Q5): --seed tem de ser a semente mestre pre-registrada %d (recebido %d)' % (SEED, a.seed))
+        print('seed usada: %d (intermod +23 = %d; veto +25 = %d)' % (a.seed, a.seed + 23, a.seed + 25))
         res = analyse(h, spec, os.path.basename(p), a.seed); res['sha256'] = sha; res['bytes'] = os.path.getsize(p)
         out = os.path.join(a.outdir, os.path.basename(p) + '.json')
         with open(out, 'w') as fo: json.dump(res, fo, indent=1)

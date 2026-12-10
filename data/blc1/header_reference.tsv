@@ -1,4 +1,7 @@
-# Tabela de referencia do cabecalho .fil (Adendo 9d.3), fixada ANTES de qualquer leitura. Fonte: metadados do Archive (API: size, mjd, center_freq) salvos em data/blc1/api_saved/;
+# Tabela de referencia do cabecalho .fil (Adendo 9d.3), fixada ANTES de qualquer leitura. ORIGEM REAL POR LINHA nas colunas *_source (Adendo 9e, Q1 da Kryptos).
+# ATENCAO: data/blc1/api_saved/api_resp_1.json.txt esta TRUNCADO (100 027 B; corta no meio de uma string); so 14 das 85 linhas tem objeto correspondente nessa resposta salva.
+# As demais linhas vem de FILES_BLC1.tsv (tamanho/id; API via WebFetch) e do nome do arquivo (tstart) / centro nominal da banda. Antes da fase 2, esta tabela e reconferida contra as respostas brutas
+# INTEIRAS da fase md5 (Mac http + caixa independente), salvas com sha256 (blc1_fetch.py --phase md5); linha sem essa fonte = "referencia nao verificavel" e o arquivo nao e lido; divergencia => PARAR.
 # campos que a API nao fornece (nchans, tsamp, |foff|, nbits, nifs) = valores do Adendo 9 item 1; fch1 e sinal de foff NAO sao fornecidos: lidos so do cabecalho e comparados entre arquivos da mesma sessao (mesma data UTC).
 # Tolerancias (fixadas pela SETI, 9d.3): nchans, nbits, nifs exatos; |foff| em Hz +-0.0001 de 3.8147; tsamp +-0.01 s de 16.777; tstart +-2 s do mjd de referencia; centro (fch1+foff*(nchans/2)) +-0.01 MHz de center_freq; tamanho = Content-Length exato; hdr_len = tamanho - n_int*134217728.
 utc_start	band	target	size_bytes	n_int	hdr_len_expected	nchans_ref	nbits_ref	nifs_ref	abs_foff_Hz_ref	tsamp_s_ref	tstart_mjd_ref	tstart_ref_source	center_freq_MHz_ref	center_ref_source	fch1_ref	foff_sign_ref	tsamp_note	size_source	api_id

@@ -1,0 +1,7 @@
+HTTP/1.1 302 Found
+Date: Thu, 10 Dec 2026 04:25:42 GMT
+Server: Apache/2.4.18 (Ubuntu)
+Location: http://seti.berkeley.edu/opendata/api/query-files?target=&telescopes=Parkes&time-start=58602&time-end=58608&freq-start=1020&freq-end=1030&limit=500
+Content-Length: 439
+Content-Type: text/html; charset=iso-8859-1
+

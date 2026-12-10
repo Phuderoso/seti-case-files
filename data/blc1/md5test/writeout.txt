@@ -1,0 +1,5 @@
+http_code=302
+redirect_url=http://seti.berkeley.edu/opendata/api/query-files?target=&telescopes=Parkes&time-start=58602&time-end=58608&freq-start=1020&freq-end=1030&limit=500
+scheme=HTTPS
+size=439
+exit=0

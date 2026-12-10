@@ -1,0 +1,9 @@
+<!DOCTYPE HTML PUBLIC "-//IETF//DTD HTML 2.0//EN">
+<html><head>
+<title>302 Found</title>
+</head><body>
+<h1>Found</h1>
+<p>The document has moved <a href="http://seti.berkeley.edu/opendata/api/query-files?target=&amp;telescopes=Parkes&amp;time-start=58602&amp;time-end=58608&amp;freq-start=1020&amp;freq-end=1030&amp;limit=500">here</a>.</p>
+<hr>
+<address>Apache/2.4.18 (Ubuntu) Server at seti.berkeley.edu Port 443</address>
+</body></html>

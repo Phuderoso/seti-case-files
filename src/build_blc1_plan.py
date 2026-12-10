@@ -51,7 +51,7 @@ def main():
         hlen = (size - nint * INT_BYTES) if size else None
         isn = int(r['n_integrations'].split('.')[0]) if band == 'blc03' else nint
         onoff = onoff or ('ON' if tgt == 'PROXCEN_S' else 'OFF')
-        ustat = 'API_salva_observada(nao_verificada_da_caixa)' if a else ('construida_do_padrao(nao_verificada)' if band == 'blc03' else 'NAO_CONFIRMADA_na_API(pendente)')
+        ustat = 'API_salva_observada(nao_verificada_da_caixa)' if a else ('construida_do_padrao(nao_verificada)' if band == 'blc03' else 'NAO_CONFIRMADA_na_API(9e.4: condicional)')
         if canary:
             wins = 'FULL'; form = f'canario: {canary}'
             sbytes = size
@@ -69,7 +69,7 @@ def main():
             sbytes = sum(int(x.split('/')[1][:-2]) * 4 for x in w) * (nint or 0)
         return dict(role=role, target=tgt, on_off=onoff, utc_start=f"{ts}Z", url=url, url_status=ustat, band=band,
                     expected_size=size if size else '', n_int=nint if nint else '', hdr_len_expected=hlen if hlen is not None else '',
-                    md5_status='pendente_https', md5_https='', windows=wins, slice_offsets=form,
+                    md5_status=('pendente_9e_reconciliacao' if band == 'blc03' else 'pendente_9e_2fontes'), md5_9e='', windows=wins, slice_offsets=form,
                     slice_bytes_per_pass=sbytes if size else '', api_id=(r['api_id'] if band == 'blc03' else (a['id'] if a else '')), notes=notes)
 
     plan = []
@@ -83,7 +83,7 @@ def main():
     plan.append(mk('cadenceC_descritiva', ('2019-04-29', '18:25:49'), notes='OFF 15 integracoes; descritivo'))
     # lacuna 17:09-17:54
     plan.append(dict(role='LACUNA', target='PROXCEN_S', on_off='ON', utc_start='2019-04-29T~17:15:00Z', url='', url_status='AUSENTE_na_listagem_da_API',
-                     band='blc03', expected_size='', n_int='', hdr_len_expected='', md5_status='n/a', md5_https='', windows='', slice_offsets='n/a',
+                     band='blc03', expected_size='', n_int='', hdr_len_expected='', md5_status='n/a', md5_9e='', windows='', slice_offsets='n/a',
                      slice_bytes_per_pass='', api_id='', notes='Painel ProxCen esperado ~17:15 NAO existe na listagem (lacuna 17:09:23 -> 17:54:26). 9d.6: registrada como descritiva, sem imputacao e sem busca fora do Archive.'))
     for k, n in [(('2019-04-29', '12:39:50'), '1421-490_S'), (('2019-04-29', '12:46:00'), '1421-490_R'), (('2019-04-29', '14:34:27'), 'J1644-4559_S')]:
         plan.append(mk('OFF_adicional_dia1', k, notes='OFF adicional do dia 1 (Adendo 9 item 3)'))
@@ -105,10 +105,12 @@ def main():
         for t, n in A:
             plan.append(mk('companheiro_' + band, ('2019-04-29', t), band=band, notes='Adendo 9 item 7c prime; ' + n + '; nao ler sem existencia confirmada na API'))
 
-    cols = ['role', 'target', 'on_off', 'utc_start', 'url', 'url_status', 'band', 'expected_size', 'n_int', 'hdr_len_expected', 'md5_status', 'md5_https', 'windows', 'slice_offsets', 'slice_bytes_per_pass', 'api_id', 'notes']
+    cols = ['role', 'target', 'on_off', 'utc_start', 'url', 'url_status', 'band', 'expected_size', 'n_int', 'hdr_len_expected', 'md5_status', 'md5_9e', 'windows', 'slice_offsets', 'slice_bytes_per_pass', 'api_id', 'notes']
     with open(os.path.join(D, 'blc1_fetch_plan.tsv'), 'w', encoding='utf-8', newline='') as f:
-        f.write('# Plano de leitura de BLC1 (Adendo 9/9b/9c/9d). Gerado por src/build_blc1_plan.py. NENHUM dado lido. URLs: padrao da API do Archive, NAO VERIFICADAS (http; a caixa nao alcanca).\n')
-        f.write('# md5: "pendente_https" (9c.1/9d.2): os md5 transcritos a mao NAO sao autoritativos; o md5 vem da lista https (ver blc1_fetch.py --phase md5).\n')
+        f.write('# Plano de leitura de BLC1 (Adendo 9/9b/9c/9d/9e). Gerado por src/build_blc1_plan.py. NENHUM dado lido. URLs: padrao da API do Archive, NAO VERIFICADAS (http; a caixa nao alcanca).\n')
+        f.write('# md5: "pendente_9e_reconciliacao" (blc03: Mac http + caixa independente + md5_api do commit 2) / "pendente_9e_2fontes" (blc01/blc02: Mac http + caixa independente + cabecalho + Content-Length); Adendo 9e. Os md5 transcritos a mao NAO sao autoritativos. A reconciliacao e src/blc1_fetch.py --phase md5 (offline).\n')
+        f.write('# consultas de banda (9e.3): blc03 1020-1030; blc01 760-776; blc02 888-904 MHz (centros 1024/768/896); MJD 58602-58608.\n')
+        f.write('# companheiros OFF blc01/blc02 marcados 9e.4: so lidos se aparecerem nas novas consultas com md5; senao saem do plano e a ausencia vai para o relatorio.\n')
         f.write('# slice_offsets: formula; FCH1/FOFF/NCH/HLEN lidos do cabecalho .fil de cada arquivo na fase 1 (nunca assumidos). Cada fatia e lida duas vezes (9b.3 c).\n')
         w = csv.DictWriter(f, fieldnames=cols, delimiter='\t', lineterminator='\n')
         w.writeheader()
@@ -118,7 +120,10 @@ def main():
     hc = ['utc_start', 'band', 'target', 'size_bytes', 'n_int', 'hdr_len_expected', 'nchans_ref', 'nbits_ref', 'nifs_ref', 'abs_foff_Hz_ref', 'tsamp_s_ref',
           'tstart_mjd_ref', 'tstart_ref_source', 'center_freq_MHz_ref', 'center_ref_source', 'fch1_ref', 'foff_sign_ref', 'tsamp_note', 'size_source', 'api_id']
     with open(os.path.join(D, 'header_reference.tsv'), 'w', encoding='utf-8', newline='') as f:
-        f.write('# Tabela de referencia do cabecalho .fil (Adendo 9d.3), fixada ANTES de qualquer leitura. Fonte: metadados do Archive (API: size, mjd, center_freq) salvos em data/blc1/api_saved/;\n')
+        f.write('# Tabela de referencia do cabecalho .fil (Adendo 9d.3), fixada ANTES de qualquer leitura. ORIGEM REAL POR LINHA nas colunas *_source (Adendo 9e, Q1 da Kryptos).\n')
+        f.write('# ATENCAO: data/blc1/api_saved/api_resp_1.json.txt esta TRUNCADO (100 027 B; corta no meio de uma string); so 14 das 85 linhas tem objeto correspondente nessa resposta salva.\n')
+        f.write('# As demais linhas vem de FILES_BLC1.tsv (tamanho/id; API via WebFetch) e do nome do arquivo (tstart) / centro nominal da banda. Antes da fase 2, esta tabela e reconferida contra as respostas brutas\n')
+        f.write('# INTEIRAS da fase md5 (Mac http + caixa independente), salvas com sha256 (blc1_fetch.py --phase md5); linha sem essa fonte = "referencia nao verificavel" e o arquivo nao e lido; divergencia => PARAR.\n')
         f.write('# campos que a API nao fornece (nchans, tsamp, |foff|, nbits, nifs) = valores do Adendo 9 item 1; fch1 e sinal de foff NAO sao fornecidos: lidos so do cabecalho e comparados entre arquivos da mesma sessao (mesma data UTC).\n')
         f.write('# Tolerancias (fixadas pela SETI, 9d.3): nchans, nbits, nifs exatos; |foff| em Hz +-0.0001 de 3.8147; tsamp +-0.01 s de 16.777; tstart +-2 s do mjd de referencia; centro (fch1+foff*(nchans/2)) +-0.01 MHz de center_freq; tamanho = Content-Length exato; hdr_len = tamanho - n_int*134217728.\n')
         w = csv.writer(f, delimiter='\t', lineterminator='\n')
