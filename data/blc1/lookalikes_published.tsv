@@ -1,0 +1,6 @@
+# Arquivos em que Sheikh et al. 2021 mostram sinais 'blc1-like' fora do disparo original (nomes de FileID citados nas legendas das figuras; todos blc03)
+date_utc	time_utc	target_role	nota
+2019-04-30	13:33:51	J1644-4559_S (OFF)	Fig. 3: sinal tipo-blc1 + pente de 0 Hz/s; aparece em OFF => RFI (Sheikh)
+2019-05-01	15:01:07	PROXCEN_S (ON)	Fig. 'possivel re-deteccao' (SNR~6, comparavel ao pente)
+2019-05-02	13:38:54	J1644-4559_S (OFF)	figura suplementar
+2019-05-04	13:32:20	1934-638_R (OFF)	figura suplementar

@@ -1,0 +1,11 @@
+# Valores PUBLICADOS de BLC1 (fonte unica para as injecoes e tolerancias do Adendo 9; nenhum valor hardcoded nos scripts)
+# Fonte A: Sheikh et al. 2021, Nature Astronomy 5:1153, arXiv:2111.06350, Supplementary Table 1 (5 paineis ProxCen em que BLC1 aparece)
+# Fonte B: Sheikh et al. 2021, Tabela 1 principal: inicio 29-04-2019 13:17:35.232 UTC, fim 18:19:26.400 UTC (5,03 h), f_ini 982.0024 MHz, f_fim 982.0028 MHz, DR inicial 0.0326 Hz/s, SNR medio 17.956, largura <3.81 Hz
+# Fonte C: Smith et al. 2021, Nature Astronomy 5:1148: 982.002571 MHz, deriva 0.038 Hz/s, ~2.5 h (valores NAO coincidem com A/B; ver Adendo 9 item 4)
+# convencao de sinal publicada: DR > 0 e f cresce (982.00241 -> 982.00281 MHz ao longo do dia)
+panel	start_utc	file_start_utc	f_start_MHz	DR_Hz_s	DR_err_proxy_pct	SNR_pub
+1	13:17:35	13:02:35	982.00241	0.0312	15.1	12.64
+2	13:47:46	13:47:46	982.00247	0.0303	22.8	28.09
+3	14:43:40	14:43:40	982.00257	0.0305	14.8	21.17
+4	15:21:41	15:21:41	982.00264	0.0273	22.3	17.70
+5	17:54:26	17:54:26	982.00281	0.0112	67.0	10.18

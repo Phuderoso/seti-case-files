@@ -4,8 +4,8 @@ Gerado em 2026-12-09 (America/Vancouver) por `src/gen_files_md.py` a partir de `
 
 ## 0. Fontes
 
-- Paper: Ma, P. X. et al., *A deep-learning search for technosignatures of 820 nearby stars*, Nature Astronomy 7, 492–502 (2023); arXiv:2301.12670 (https://arxiv.org/abs/2301.12670). Tabela 1 = os 8 sinais. Texto local: `src/ma.txt` (PDF `src/ma.pdf`).
-- Código/dados do autor: https://github.com/PetchMa/ML_GBT_SETI (branch `4096_pipeline`): `data_archive/cand_readme.md`, `top_8_data.pkl` (recortes + headers dos 8; NÃO deserializado — pickle de terceiros; só strings lidas com `pickletools`), listas de cadences `fine_cadences_formatted_updated_big.csv` e `L_band_directory.csv` (cópias em `src/`).
+- Paper: Ma, P. X. et al., *A deep-learning search for technosignatures of 820 nearby stars*, Nature Astronomy 7, 492–502 (2023); arXiv:2301.12670 (https://arxiv.org/abs/2301.12670). Tabela 1 = os 8 sinais. O texto e o PDF do artigo **não são redistribuídos** neste repositório (material de terceiros sem licença declarada); baixe-os do próprio artigo: arXiv:2301.12670 (https://arxiv.org/abs/2301.12670).
+- Código/dados do autor: https://github.com/PetchMa/ML_GBT_SETI (branch `4096_pipeline`): `data_archive/cand_readme.md`, `top_8_data.pkl` (recortes + headers dos 8; NÃO deserializado — pickle de terceiros; só strings lidas com `pickletools`), listas de cadences `fine_cadences_formatted_updated_big.csv` e `L_band_directory.csv`. Essas listas e os demais arquivos dos autores **não são redistribuídos** neste repositório (material de terceiros sem licença declarada); para refazer, baixe-os do repositório dos autores, https://github.com/PetchMa/ML_GBT_SETI (branch `4096_pipeline`).
 - Arquivo: Breakthrough Listen Open Data Archive, http://seti.berkeley.edu/opendata ; downloads em https://bldata.berkeley.edu/pipeline/... 
 
 ## 1. Os 8 sinais (Tabela 1 do paper — valores copiados, não inventados)
