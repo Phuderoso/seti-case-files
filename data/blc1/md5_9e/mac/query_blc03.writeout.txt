@@ -1,0 +1,4 @@
+http_code=200
+size_download=71073
+redirect_url=
+num_redirects=0

@@ -1,0 +1,3 @@
+blc01 http://seti.berkeley.edu/opendata/api/query-files?target=&telescopes=Parkes&time-start=58602&time-end=58608&freq-start=760&freq-end=776&limit=500
+blc02 http://seti.berkeley.edu/opendata/api/query-files?target=&telescopes=Parkes&time-start=58602&time-end=58608&freq-start=888&freq-end=904&limit=500
+blc03 http://seti.berkeley.edu/opendata/api/query-files?target=&telescopes=Parkes&time-start=58602&time-end=58608&freq-start=1020&freq-end=1030&limit=500

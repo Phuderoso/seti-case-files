@@ -1,0 +1,8 @@
+url_effective=http://seti.berkeley.edu/opendata/api/query-files?target=&telescopes=Parkes&time-start=58602&time-end=58608&freq-start=888&freq-end=904&limit=500
+http_code=200
+size_download=71073
+redirect_url=
+num_redirects=0
+remote_ip=104.197.168.175
+time_total=0.256543
+curl_exit=0
