@@ -8,7 +8,7 @@
 #   2. testes: instala requirements.lock (Python 3.13, como o ambiente de referencia), aplica o patch de 1 linha do
 #      turbo-seti 2.3.2 REGISTRADO pela SETI (Adendo 1b: so a mensagem de log; mantem `%i` e converte o ndarray com
 #      `int(...ravel()[0]...)`; find_doppler.py passa de 5589bfa9... para 6af918f3..., os dois shas registrados em
-#      /workspace/seti/data/turboseti_patch.txt da SETI) e roda as quatro suites em tests/.
+#      /workspace/seti/data/turboseti_patch.txt da SETI) e roda as suites em tests/ (quatro ate o commit 17; a quinta, test_w22_probe, entrou no commit 18).
 #
 # NAO baixa NENHUM dado do BLC1 nem consulta o servidor do Archive: o unico acesso de rede e o `pip install` do
 # requirements.lock (PyPI) e o servidor http local em 127.0.0.1 que tests/test_blc1_fetch.py abre sozinho.
@@ -68,7 +68,7 @@ jobs:
           test -z "$(git status --porcelain)" || { git status --short; git diff --stat; exit 1; }
 
   tests:
-    name: testes (134 / 6 / 8 / 41)
+    name: testes (134 / 6 / 8 / 41 / 48)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -79,6 +79,8 @@ jobs:
       MIN_CSE: "6"
       MIN_INTERMOD: "8"
       MIN_CSE_REALDATA: "41"
+      # commit 18: quinta suite, tests/test_w22_probe.py (sonda W-22; so dados sinteticos em diretorios temporarios, sem rede). 48 testes no commit 18.
+      MIN_W22_PROBE: "48"
     steps:
       # actions/checkout v4.4.0
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -147,6 +149,7 @@ jobs:
           run_suite test_cse_offcompleteness "$MIN_CSE"
           run_suite test_intermod_pair_fil "$MIN_INTERMOD"
           run_suite test_cse_realdata_adapter "$MIN_CSE_REALDATA"
+          run_suite test_w22_probe "$MIN_W22_PROBE"
       - name: Os testes nao sujaram a arvore
         run: |
           set -euo pipefail

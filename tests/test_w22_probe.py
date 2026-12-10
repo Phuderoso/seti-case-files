@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Testes de tools/w22_header_anchor_probe.py v2 (commit 17): G16-1 (md5 e a tabela registrada), G16-2 (symlink em qualquer componente),
 G16-3 (canary.json), G16-4 (O_NOFOLLOW, corrida lstat/open). SO dados SINTETICOS em diretorios temporarios: nenhum byte de BLC1, nenhuma rede.
-NEUTRO PARA O CI: nao esta no .github/workflows/repro.yml (o workflow nao foi alterado); roda a mao com `python3 tests/test_w22_probe.py`.
+Commit 17: fora do CI. Commit 18: esta no .github/workflows/repro.yml (MIN_W22_PROBE); roda com `python3 tests/test_w22_probe.py`.
 Para o teste de mutantes, a variavel de ambiente W22_PROBE_FILE aponta para uma copia mutada da sonda (padrao: tools/w22_header_anchor_probe.py)."""
 import contextlib, gc, hashlib, importlib.util, io, json, os, shutil, struct, subprocess, sys, tempfile, unittest, warnings
 from unittest import mock
@@ -224,6 +224,84 @@ class TestRegressaoV1(_Mundo):
     def test_a_sonda_nao_escreve_nada(self):
         antes = self.snapshot(); rc, _ = self.run_probe(); self.assertEqual(rc, 0); self.assertEqual(self.snapshot(), antes)
         self.mv_link('runs'); self.run_probe()
+
+
+class TestCommit18Malformados(_Mundo):
+    """commit 18: G17-1/V17-1 (tudo malformado => rc 3, nunca rc 1/traceback), G17-2/V17-3 (sha256 minusculo, 64 hex), V17-2 (stems distintos), V17-4 (chave JSON duplicada)."""
+    def cli(self):
+        """roda o main no MESMO processo (a copia registrada sintetica tem o sha pinado trocado em memoria); devolve (rc, stdout)."""
+        return self.run_probe()
+    def rc3_sem_traceback(self, res, frag=None):
+        rc, out = res
+        self.assertEqual(rc, 3, out)
+        self.assertNotIn('W-22: os 2 canarios ancoram', out)
+        if frag: self.assertIn(frag, out)
+    def binding_bytes(self, b): self.w('runs/blc1/phase1_binding.json', b)
+    def bind(self, **kw):
+        f = {s: dict(hdr_sha256=sha(self.hdr[s]), hdr_len=len(self.hdr[s])) for s in (A, B)}; f[A].update(kw)
+        self.binding_bytes(json.dumps(dict(files=f)).encode())
+
+    # G17-1 / V17-1: os quatro casos conhecidos
+    def test_hdr_len_sobrescrito_rc3(self):
+        self.bind(hdr_len='\u00b2'); self.rc3_sem_traceback(self.cli(), 'digitos ASCII')
+    def test_hdr_len_outros_nao_ascii_e_tipos_rc3(self):
+        for v in ('\u0661\u0662', '12a', '-5', ' 12', '1e3', True, 1.5, [1]):
+            with self.subTest(v=v): self.bind(hdr_len=v); self.rc3_sem_traceback(self.cli())
+    def test_hdr_len_texto_de_digitos_ascii_e_inteiro_rc0(self):
+        for v in (str(len(self.hdr[A])), len(self.hdr[A])):
+            with self.subTest(v=v): self.bind(hdr_len=v); p = self.cli(); self.assertEqual(p[0], 0, p[1])
+    def test_hdr_sha256_numerico_ou_lista_rc3(self):
+        for v in (12345678901234567890, ['a'], {'a': 1}, True):
+            with self.subTest(v=v): self.bind(hdr_sha256=v); self.rc3_sem_traceback(self.cli(), 'nao e texto')
+    def test_stem_nao_hashable_no_canary_json_rc3(self):
+        for v in (['x'], {'a': 1}, 7, None):
+            with self.subTest(v=v):
+                self.set_canary(results=[self.entry(A, stem=v), self.entry(B)]); self.rc3_sem_traceback(self.cli(), 'stem nao e texto')
+    def test_json_profundo_rc3(self):
+        for rel in ('runs/blc1/canary.json', 'runs/blc1/phase1_binding.json'):
+            with self.subTest(rel=rel):
+                self.set_canary(); self.setUp_binding_reset()
+                self.w(rel, b'[' * 200000 + b']' * 200000); self.rc3_sem_traceback(self.cli(), 'JSON aninhado demais')
+    def setUp_binding_reset(self):
+        self.set_binding({s: dict(hdr_sha256=sha(self.hdr[s]), hdr_len=len(self.hdr[s])) for s in (A, B)})
+
+    # guarda no topo
+    def test_guarda_no_topo_qualquer_excecao_inesperada_rc3_e_uso_errado_rc2(self):
+        for exc in (RuntimeError('boom'), TypeError('t'), RecursionError('r'), MemoryError(), KeyError('k')):
+            with self.subTest(exc=type(exc).__name__):
+                def boom(a, exc=exc): raise exc
+                out = io.StringIO()
+                with mock.patch.object(probe, '_anchor_check', boom), contextlib.redirect_stdout(out): rc = probe.main(['--root', self.root])
+                self.assertEqual(rc, 3, out.getvalue()); self.assertIn('erro inesperado na conferencia da ancora', out.getvalue()); self.assertIn('NAO ancorado', out.getvalue())
+        out = io.StringIO()
+        with contextlib.redirect_stderr(out), self.assertRaises(SystemExit) as cm: probe.main(['--opcao-inexistente'])
+        self.assertEqual(cm.exception.code, 2)
+
+    # G17-2 / V17-3
+    def test_hdr_sha256_em_maiusculas_igual_rc0(self):
+        self.bind(hdr_sha256=sha(self.hdr[A]).upper()); p = self.cli(); self.assertEqual(p[0], 0, p[1])
+    def test_hdr_sha256_em_maiusculas_diferente_rc3(self):
+        self.bind(hdr_sha256=('0' * 64).replace('0', 'A', 1)); self.rc3_sem_traceback(self.cli(), 'W-22')
+    def test_hdr_sha256_nao_64_hex_rc3(self):
+        for v in (sha(self.hdr[A])[:63], sha(self.hdr[A]) + '0', 'g' * 64, ' ' + sha(self.hdr[A])[1:]):
+            with self.subTest(v=v): self.bind(hdr_sha256=v); self.rc3_sem_traceback(self.cli(), 'nao e um sha256 de 64 hex')
+
+    # V17-2
+    def test_plano_com_os_dois_canarios_no_mesmo_stem_rc3(self):
+        self.w('data/blc1/blc1_fetch_plan.tsv', ('role\turl\ncanario_GET_inteiro\thttp://h/%s.fil\ncanario_Range\thttp://h/%s.fil\n' % (A, A)).encode())
+        self.rc3_sem_traceback(self.cli(), 'mesmo stem')
+
+    # V17-4
+    def test_chave_json_duplicada_rc3(self):
+        ok = json.dumps([self.entry(A), self.entry(B)])
+        self.w('runs/blc1/canary.json', ('{"ok": false, "state": "completo", "method": "range", "ok": true, "results": %s}' % ok).encode())
+        self.rc3_sem_traceback(self.cli(), 'chave duplicada')
+        self.set_canary()
+        self.binding_bytes(('{"files": {}, "files": %s}' % json.dumps({s: dict(hdr_sha256=sha(self.hdr[s]), hdr_len=len(self.hdr[s])) for s in (A, B)})).encode())
+        self.rc3_sem_traceback(self.cli(), 'chave duplicada')
+        self.setUp_binding_reset()
+        e = json.dumps(self.entry(A)); self.w('runs/blc1/canary.json', ('{"ok": true, "state": "completo", "method": "range", "results": [%s, %s]}' % (e[:-1] + ', "md5_ok": true}', json.dumps(self.entry(B)))).encode())
+        self.rc3_sem_traceback(self.cli(), 'chave duplicada')
 
 
 class TestLinhaDeComandoEFonte(_SemVazamento):

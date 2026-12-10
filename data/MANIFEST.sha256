@@ -892,3 +892,7 @@ bc33e56748ba86aa6a7d42ac96709de0e1d127dfa61b72b911a47b9a7f3c2d55  README.md  # s
 e23fca63c72817a7ed757898ed79a7666c3ed5c9ddccf33ccb299d91f66cb9dc  tests/test_w22_probe.py  # commit 17: testes sinteticos da sonda W-22 v2 (G16-1..G16-4), sem rede e sem dado de BLC1; nao esta no CI
 facf84a159ad9f49db6c16abd3d84fa82099dc4bd05a65cfd88d940d45459881  tools/w22_header_anchor_probe.py  # commit 17: sonda W-22 v2: tabela de md5 pinada por sha (G16-1), sem seguir symlink em nenhum componente (G16-2/G16-4), canary.json estrito (G16-3); so leitura local
 e9f31f25febaf9c5114d403cfca00af699e73795ea3a7f423eb30e0f276c08e0  NOTES.md  # commit 17: sonda W-22 v2 (G16-1 a G16-4, sugestoes da Voynich e da Kryptos), W-22 em src adiada (so acrescimo)
+edb828a569b4d85afac2c6a6fcd31f10590a345e38f4dbc33f77c53ca698332c  .github/workflows/repro.yml  # commit 18: quinta suite tests/test_w22_probe.py no CI, MIN_W22_PROBE 48
+92492ee08c3364ed4936b839a0d495b8157cec0cfe24e367d061d68792ad075f  tests/test_w22_probe.py  # commit 18: 12 testes sinteticos novos (G17-1/V17-1, G17-2/V17-3, V17-2, V17-4); 48 no total
+0acbce58930b8a9df37807f99368ae2dedb86e9a5128127fb4200bc1a0e813f7  tools/w22_header_anchor_probe.py  # commit 18: sonda W-22 v3: entrada malformada => rc 3 (guarda no topo), sha256 minusculo/64 hex, stems distintos, chave JSON duplicada
+470f836555c30c961fddff9721567fbb40db4c861c730703f27f498ae6840194  NOTES.md  # commit 18: sonda W-22 v3, G17-3 (contagem de linhas da sonda v2), CI (so acrescimo)
