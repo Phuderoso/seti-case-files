@@ -884,3 +884,5 @@ ac6cc9239f9d73ff71e2f91436f24828a4f356a2b76f0d99e6115d56c6e2519b  README.md  # c
 93a9ec22b298918323900baa7e9b63f1935961aadb28308872660d01f28ecc0a  tests/test_cse_realdata_adapter.py  # commit 15: 41 testes sinteticos (+3: K14-1 da Kryptos, copia do adaptador, W-17 pelo adaptador)
 2853185635ee151e100dca7dd83e945bbda0542efac7d1c95cc279b68a345c25  README.md  # commit 15: shas atuais (blc1_fetch, adaptador), formato exato e regex da linha AUDITADO, fase 2 sem tolerancia
 4ee57d2e6ab032b849a9a3ce184dadc2d9093b1ffd4f12cb783cd9feea95c11f  NOTES.md  # commit 15: secao Commit 15 (BLC1_FETCH/ADAPTADOR ATUAL e REVOGADO, PLANO_REVOGADO, HEADER_REF_REVOGADO, A-1, A-2) (so acrescimo)
+4ba3f6dd24eec32c0f038e1bdbf1ecd44a9fd021a84add8f649a5e2f3c61f8ca  NOTES.md  # linhas de auditoria do commit 15 (c8ec993d; piso 280dad6f): AUDITADO da Kryptos e da Voynich, com o item de condicoes (so acrescimo)
+72baf23bb9bb3204cf54dcef1a3f88ac1fca989c643c85dd504b94795e79f180  tests/test_blc1_fetch.py  # linhas de auditoria do commit 15: teste T15 k14_1 independente do estado do NOTES real (so teste)

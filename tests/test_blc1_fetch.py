@@ -1440,16 +1440,23 @@ class T15(_Base):
         import contextlib, io
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()): self.assertEqual(self.run_cli('--dry-run'), 3)      # o portao do script tambem fecha
     def test_k14_1_real_notes_pins_are_live_and_new_lines_at_the_end_open(self):
-        """NOTES REAL: nenhuma linha *_ATUAL/*_REVOGADO escondida; os ATUAL apontam para os arquivos reais; o portao estrito esta FECHADO; e duas linhas exatas
-        acrescentadas no fim (como a Firefly fara) ABREM (o rastreador nao engole o fim do NOTES)."""
+        """NOTES REAL: nenhuma linha *_ATUAL/*_REVOGADO escondida. Numa copia temporaria, o NOTES SEM o bloco das linhas de auditoria do commit 15 (achado pelo TEXTO do
+        titulo, sem git: vale tambem num clone raso) deixa o portao estrito FECHADO; duas linhas exatas acrescentadas no fim ABREM (o rastreador nao engole o fim do NOTES).
+        No ROOT real, o portao esta aberto se e so se o NOTES tem linhas validas das DUAS auditoras para os seis shas atuais (pelo mesmo parser, sem valor fixo)."""
         notes = rd(os.path.join(B.ROOT, 'NOTES.md'))
-        self.assertEqual(B.pin_tag_problems(notes), []); self.assertEqual(B.check_registered(B.ROOT), []); self.assertFalse(B.audit_gate_strict(B.ROOT)[0])
-        self.assertEqual(B.audited_records(B.ROOT), {})                                                            # nenhuma linha AUDITADO antiga vale no formato novo
+        self.assertEqual(B.pin_tag_problems(notes), []); self.assertEqual(B.check_registered(B.ROOT), [])
+        want, bad = B.current_set(B.ROOT); self.assertEqual(bad, [])
+        found = {who for who, rs in B.audited_records(B.ROOT).items() if any(r == want for r in rs)}
+        self.assertEqual(B.audit_gate_strict(B.ROOT)[0], found >= {'Kryptos', 'Voynich'})
+        mark = '\n## Linhas de auditoria do commit 15'
+        base = notes[:notes.index(mark) + 1] if mark in notes else notes
         d = tempfile.mkdtemp()
         try:
             for rel in ('NOTES.md', 'PREREG.md', 'src/blc1_fetch.py', B.ADAPTER_SCRIPT, B.PLAN_REL, B.REF_REL) + tuple('prereg_addenda/' + n for n in B.KNOWN_ADDENDA):
                 os.makedirs(os.path.dirname(os.path.join(d, rel)) or d, exist_ok=True); shutil.copy(os.path.join(B.ROOT, rel), os.path.join(d, rel))
-            want, bad = B.current_set(d); self.assertEqual(bad, [])
+            wr(os.path.join(d, 'NOTES.md'), base)
+            self.assertFalse(B.audit_gate_strict(d)[0]); self.assertEqual(B.audited_records(d), {})                # sem as linhas do commit 15: fechado; nenhuma AUDITADO antiga vale
+            want_d, bad = B.current_set(d); self.assertEqual((want_d, bad), (want, []))
             utc = B.utc_z(B.now_utc() - datetime.timedelta(minutes=1))
             lines = ['AUDITADO: %s, %s, PREREG.md sha256 %s, ADENDO_9f_BLC1.md sha256 %s, src/blc1_fetch.py sha256 %s, src/cse_realdata_adapter.py sha256 %s, data/blc1/blc1_fetch_plan.tsv sha256 %s, '
                      'data/blc1/header_reference.tsv sha256 %s' % ((who, utc) + want) for who in ('Kryptos', 'Voynich')]
