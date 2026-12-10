@@ -39,6 +39,14 @@ Commit 10 (re-auditoria da Kryptos do commit 9, notas R-2 a R-6; decisoes da SET
   R-5 integracao zerada ou de variancia nula (ou ~0 frente a mediana das outras) numa fatia real => PARAR (exit 3)         -> check_integrations(), validate_inputs(), inject_case()
   R-2 diagnostico (so registro): por caso, hits com deriva de BLC1 a <= 500 Hz FORA da mascara publicada                    -> shifted_blc1_hits()
 
+Commit 11 (decisoes da SETI sobre as notas S-1 a S-4; NOTES, secao Commit 11):
+  S-1 portao do proprio adaptador: so passa com o sha256 ATUAL (linha ADAPTADOR_ATUAL: sha256=<...> do NOTES, a ultima); sha na lista de
+        revogados (REVOKED_ADAPTER_SHA256 + linhas ADAPTADOR_REVOGADO: sha256=<...> do NOTES) => PARAR com o motivo    -> check_gate(), adapter_gate()
+  S-2 o veredito diz POR QUE leva "(parcial)": por completude < 50% (9b.2, 9d.8) OU por faixa de S/N efetivo (N/15 fora), com
+        redacao propria e distinta para cada motivo                                                                    -> classify(), snr_partial(), build_verdict()
+  S-3 integracao quase constante (desvio <= 1e-6 x mediana dos desvios dos arquivos do ON) tambem PARA POR ARQUIVO em validate_inputs  -> check_file_stds()
+  S-4 diagnostico R-2: distancia ate a borda da banda publicada de BLC1 alem da distancia ate a borda da mascara (banda +-100 Hz)     -> shifted_blc1_hits()
+
 Saidas (deterministicas; sem horario, sem caminho absoluto): <outdir>/cse_real_results.json, <outdir>/cse_real_cases.tsv e
 <outdir>/cse_real_outputs.sha256. As opcoes do operador vao, com horario UTC, para <outdir>/cse_real_operator_options.log (so acrescimo).
 Os .fil com injecao (derivados de dado bruto) ficam numa pasta de trabalho apagada no fim (9b.4: dado bruto nao e redistribuido).
@@ -78,6 +86,17 @@ SNR_RANGE_RE = re.compile(r'^%s:\s*min=(\d+(?:\.\d+)?)\s+max=(\d+(?:\.\d+)?)\s*$
 ROBUST_MEDFILT = 1001                            # N-2: mediana movel (canais) que tira a forma da banda antes do MAD
 MAD_TO_SIGMA = 1.4826                            # N-2: MAD -> sigma de gaussiana
 SNR_OUT_MAX = 3                                  # R-3: mais de 3 dos 15 casos fora da faixa => "(parcial)" (descritivo)
+CURRENT_KEY = 'ADAPTADOR_ATUAL'                  # S-1: linha do NOTES (inicio de linha) "ADAPTADOR_ATUAL: sha256=<64 hex>"; vale a ULTIMA
+REVOKED_KEY = 'ADAPTADOR_REVOGADO'               # S-1: linhas do NOTES (inicio de linha) "ADAPTADOR_REVOGADO: sha256=<64 hex>" (uniao com a lista abaixo)
+CURRENT_RE = re.compile(r'^%s:\s*sha256=([0-9a-f]{64})\s*$' % CURRENT_KEY)
+REVOKED_RE = re.compile(r'^%s:\s*sha256=([0-9a-f]{64})\s*$' % REVOKED_KEY)
+# S-1: shas de versoes anteriores deste adaptador, REVOGADAS. O sha do proprio adaptador nao pode estar aqui (circular): a versao
+# atual e a linha ADAPTADOR_ATUAL do NOTES; cada commit que muda o adaptador acrescenta o antecessor a esta lista e ao NOTES.
+REVOKED_ADAPTER_SHA256 = {
+    '7f222ded093d0a8e45ca3f9831944ee2771c7a21332a2abe1032baf9fbbc2833': 'commit 8',
+    '5bec605e8e5c99fce145cf27c42f13e37fff3f93b530449293172de9f36bc46e': 'commit 9',
+    '917afcaeba19029fcee17209dfb00b33f997c8e4f871e3272579531c54f2c33c': 'commit 10',
+}
 ZERO_VAR_REL = 1e-6                              # R-5: desvio da integracao <= 1e-6 x mediana dos desvios das outras => PARAR
 SHIFT_RANGE_HZ = 500.0                           # R-2: distancia maxima (Hz) da borda da mascara de BLC1 para listar um hit deslocado
 WORDING = 'medida de completude do CSE (injecao sintetica sobre dado real); nao e busca de sinal e nao e deteccao'
@@ -102,9 +121,35 @@ def sem_rede():
 
 
 # ---------------------------------------------------------------- portoes e versoes
+def adapter_gate(root, my_sha):
+    """S-1 (commit 11): o adaptador so roda com o sha256 ATUAL. (1) sha na lista de revogados (codigo + linhas ADAPTADOR_REVOGADO do
+    NOTES) => PARAR com o motivo; (2) tem de existir ao menos uma linha 'ADAPTADOR_ATUAL: sha256=<64 hex>' no NOTES (vale a ULTIMA, o
+    NOTES so cresce) e o sha do adaptador tem de ser igual a ela; (3) a linha atual nao pode estar revogada. Antes do commit 11 o portao so
+    pedia que o sha aparecesse em QUALQUER lugar do NOTES, entao os shas antigos (que continuam la, como historico) passavam."""
+    revoked = dict(REVOKED_ADAPTER_SHA256); cur = []
+    for l in read_notes(root).splitlines():
+        t = l.strip()
+        if t.startswith(REVOKED_KEY + ':'):
+            m = REVOKED_RE.match(t)
+            if m is None: raise Parar('linha %s ilegivel no NOTES.md (formato: "%s: sha256=<64 hex>")' % (REVOKED_KEY, REVOKED_KEY))
+            revoked.setdefault(m.group(1), 'NOTES.md')
+        elif t.startswith(CURRENT_KEY + ':'):
+            m = CURRENT_RE.match(t)
+            if m is None: raise Parar('linha %s ilegivel no NOTES.md (formato: "%s: sha256=<64 hex>")' % (CURRENT_KEY, CURRENT_KEY))
+            cur.append(m.group(1))
+    if my_sha in revoked:
+        raise Parar('cse_realdata_adapter com sha256 %s... REVOGADO (%s) (S-1): recusado' % (my_sha[:12], revoked[my_sha]))
+    if not cur: raise Parar('NOTES.md sem a linha %s (sha256 do cse_realdata_adapter atual) (S-1)' % CURRENT_KEY)
+    if cur[-1] in revoked: raise Parar('a linha %s do NOTES.md aponta para sha REVOGADO %s... (S-1)' % (CURRENT_KEY, cur[-1][:12]))
+    if my_sha != cur[-1]:
+        raise Parar('cse_realdata_adapter com sha256 %s... != %s do NOTES.md (%s...): so o adaptador atual passa (S-1)' % (my_sha[:12], CURRENT_KEY, cur[-1][:12]))
+    return my_sha
+
+
 def check_gate(root, extra_paths):
-    """9e.10 + 9d.7: AUDITADO de Kryptos e Voynich com o sha do PREREG.md atual; sha256 do adaptador, do CSE sintetico, do blc1_fetch,
-    do plano, da header_reference e de cada entrada registrados no NOTES.md ANTES. Devolve {caminho_relativo: sha256}."""
+    """9e.10 + 9d.7: AUDITADO de Kryptos e Voynich com o sha do PREREG.md atual; sha256 do adaptador (S-1: SO o atual, linha
+    ADAPTADOR_ATUAL), do CSE sintetico, do blc1_fetch, do plano, da header_reference e de cada entrada registrados no NOTES.md ANTES.
+    Devolve {caminho_relativo: sha256}."""
     ok, why = audit_gate(root)
     if not ok: raise Parar('portao de auditoria fechado: ' + why)
     notes = read_notes(root); shas = {}; falta = []
@@ -113,6 +158,7 @@ def check_gate(root, extra_paths):
         p = me if rel == SCRIPT else os.path.join(root, rel)
         if not os.path.exists(p): falta.append(rel + ' (inexistente)'); continue
         s = sha256_file(p); shas[rel] = s
+        if rel == SCRIPT: adapter_gate(root, s); continue                                # S-1: sha atual, nao "qualquer um registrado"
         if s not in notes: falta.append(rel + ' (sha256 nao registrado em NOTES.md)')
     if falta: raise Parar('registro previo ausente: ' + '; '.join(falta))
     return shas
@@ -277,7 +323,7 @@ def validate_inputs(root, rawdir, logdir, phase1_path, md5rec_path):
                 t = l.split()
                 if len(t) >= 4 and t[1].startswith('%s/%s/int_' % (stem, WIN_TAG)):
                     logged[t[1]] = (t[0], t[2], t[3])
-        ints = {}
+        ints = {}; file_sd = {}
         for i in range(C.SLICES[0][0], C.SLICES[-1][1] + 1):                           # 0..89; 90..106 nao sao lidas (Adendo 9 item 4)
             rel = '%s/%s/int_%04d.bin' % (stem, WIN_TAG, i)
             if rel not in logged: raise Parar('%s ausente do log da fase 2' % rel)
@@ -291,7 +337,9 @@ def validate_inputs(root, rawdir, logdir, phase1_path, md5rec_path):
             nbad = int((~np.isfinite(x)).sum())
             if nbad: raise Parar('%s: %d valores NaN/Inf (N-4): PARAR, nunca "nao recuperada"' % (rel, nbad))
             check_integrations(x, rel)                                                  # R-5: integracao zerada/variancia nula => PARAR
+            file_sd[rel] = float(np.asarray(x, dtype='f8').std())
             ints[i] = p
+        check_file_stds(file_sd)                                                        # S-3: quase constante, por arquivo => PARAR
         info[n] = dict(stem=stem, hdr=hdr, lo=lo, fch1_win=hdr['fch1'] + hdr['foff'] * lo, foff=hdr['foff'], ints=ints,
                        log_sha256=sha256_file(logp), utc_start=r['utc_start'])
     return info, cases
@@ -313,6 +361,17 @@ def check_integrations(arr, label):
         for i in range(a.shape[0]):
             if sd[i] <= ZERO_VAR_REL * med:
                 raise Parar('%s: integracao %d com desvio %.3g <= %g x mediana %.3g (R-5): PARAR' % (label, i, sd[i], ZERO_VAR_REL, med))
+
+
+def check_file_stds(sds):
+    """S-3 (commit 11): por ARQUIVO (cada int_NNNN.bin = 1 integracao), PARAR (exit 3) se o desvio dele for <= 1e-6 x a mediana dos
+    desvios dos arquivos do mesmo ON (a mesma regra do R-5, que dentro de validate_inputs so pegava o 'todos os valores iguais').
+    sds = {rotulo: desvio}. Nunca vira \"nao recuperada\"."""
+    if len(sds) < 2: return
+    med = float(np.median(list(sds.values())))
+    for rel, sd in sds.items():
+        if sd <= ZERO_VAR_REL * med:
+            raise Parar('%s: desvio %.3g <= %g x mediana %.3g dos arquivos do ON (S-3, R-5 por arquivo): PARAR' % (rel, sd, ZERO_VAR_REL, med))
 
 
 def slice_header(on, i0):
@@ -402,33 +461,52 @@ def false_alarms(hits, f_inj, drift, offsets, rng_MHz, masks):
 def shifted_blc1_hits(hits, blc1_mask, drift):
     """R-2 (commit 10, so registro; nao entra em classify): hits do turboSETI com deriva compativel com a de BLC1 (|d - d_inj| <=
     C.DRIFT_TOL) que ficam FORA da mascara publicada (blc1_mask = (nome, lo, hi) de mask_intervals) mas a <= 500 Hz da borda dela:
-    um possivel 'BLC1 deslocado' que a mascara nao cobre. Devolve lista ordenada por frequencia."""
+    um possivel 'BLC1 deslocado' que a mascara nao cobre. Devolve lista ordenada por frequencia.
+    S-4 (commit 11): cada hit traz tambem a distancia ate a borda da BANDA publicada de BLC1 (a mascara e a banda +- C.FREQ_TOL_HZ,
+    100 Hz): dist_from_band_Hz = dist_from_mask_Hz + C.FREQ_TOL_HZ; 'side' = 'baixo' ou 'alto' (lado da banda onde o hit esta)."""
     _, lo, hi = blc1_mask; out = []
+    tol = C.FREQ_TOL_HZ * 1e-6; band_lo, band_hi = lo + tol, hi - tol
     for h in hits:
         f = h['freq_MHz']
         if lo <= f <= hi or abs(h['drift'] - drift) > C.DRIFT_TOL: continue
         dist = (lo - f if f < lo else f - hi) * 1e6
         if dist <= SHIFT_RANGE_HZ:
-            out.append(dict(freq_MHz=f, drift=h['drift'], snr=h['snr'], dist_from_mask_Hz=dist))
+            dband = (band_lo - f if f < lo else f - band_hi) * 1e6
+            out.append(dict(freq_MHz=f, drift=h['drift'], snr=h['snr'], dist_from_mask_Hz=dist, dist_from_band_Hz=dband,
+                            side=('baixo' if f < lo else 'alto')))
     return sorted(out, key=lambda r: r['freq_MHz'])
 
 
 def snr_partial(results, srange):
-    """R-3 (commit 10): casos com S/N efetivo fora da faixa registrada (ou indefinido). Mais de SNR_OUT_MAX (3) dos 15 => qualificador
-    '(parcial)' no veredito, com o motivo. Descritivo: nao altera 'recovered', a completude nem classify(). Devolve (n_fora, parcial, motivo)."""
+    """R-3 (commit 10) / S-2 (commit 11): casos com S/N efetivo fora da faixa registrada (ou indefinido). Mais de SNR_OUT_MAX (3) dos 15 =>
+    qualificador '(parcial)' no veredito, com o motivo, em redacao propria ('por faixa de S/N efetivo: N/15 fora'), distinta da do 9d.8
+    (completude). Descritivo: nao altera 'recovered', a completude nem classify(). Devolve (n_fora, parcial, motivo)."""
     n_out = sum(1 for r in results if not r['snr_eff_in_range'])
     if n_out > SNR_OUT_MAX:
-        return n_out, True, ('(parcial): %d dos %d casos com S/N efetivo (snr_eff_turbo_stats) fora da faixa registrada min=%r max=%r '
-                             '(limite: mais de %d); descritivo, a contagem de recuperadas nao muda (R-3)' % (n_out, len(results), srange[0], srange[1], SNR_OUT_MAX))
+        return n_out, True, ('(parcial) por faixa de S/N efetivo: %d/%d fora da faixa registrada min=%r max=%r (snr_eff_turbo_stats; limite: mais de %d); '
+                             'descritivo, a contagem de recuperadas nao muda (R-3)' % (n_out, len(results), srange[0], srange[1], SNR_OUT_MAX))
     return n_out, False, None
 
 
 def classify(nrec, n=C.N_CASES):
+    """9b.2/9d.8: completude = recuperadas/n. < 50% => ausencia de BLC1 nos OFF 'nao informativa' e '(parcial)' POR COMPLETUDE (S-2: o texto
+    diz o motivo, com redacao propria, distinta da do S/N efetivo)."""
     comp = nrec / n
     if comp < C.COMPLETENESS_MIN:
-        return comp, 'nao_informativa', ('completude < 50%: ausencia de BLC1 nos OFF = "nao informativa"; qualificador "(parcial)" '
-                                          'anexado ao veredito (9b.2, 9d.8)')
+        return comp, 'nao_informativa', ('(parcial) por completude do CSE (9b.2, 9d.8): recuperadas %d/%d = %.3f < %.2f; ausencia de BLC1 nos OFF '
+                                          '= "nao informativa"' % (nrec, n, comp, C.COMPLETENESS_MIN))
     return comp, 'informativa', 'completude >= 50%: o CSE nao torna a ausencia nos OFF nao informativa (9b.2)'
+
+
+def build_verdict(cls_text, cls, snr_parcial, snr_motivo):
+    """S-2: texto do veredito + os motivos de '(parcial)' como lista de chaves. Motivos possiveis, independentes e cumulativos:
+    'completude_9d8' (classify: completude < 50%) e 'faixa_snr_efetivo' (snr_partial: mais de 3 dos 15 fora da faixa). Sem motivo, sem '(parcial)'.
+    Devolve (texto, [chaves])."""
+    reasons = []
+    if cls == 'nao_informativa': reasons.append('completude_9d8')
+    if snr_parcial: reasons.append('faixa_snr_efetivo')
+    text = cls_text if not snr_parcial else '%s; %s' % (cls_text, snr_motivo)
+    return text, reasons
 
 
 # ---------------------------------------------------------------- principal
@@ -513,7 +591,7 @@ def run(a):
     nrec = sum(r['recovered'] for r in results)
     comp, cls, text = classify(nrec)
     n_out_snr, snr_parcial, snr_motivo = snr_partial(results, srange)
-    if snr_parcial: text = '%s; %s' % (text, snr_motivo)
+    text, parcial_reasons = build_verdict(text, cls, snr_parcial, snr_motivo)         # S-2: o veredito diz por que e (parcial)
     n_ev = sum(r['null_evaluable'] for r in results); n_fa = sum(r['null_matches'] for r in results)
     n_mask = sum(r['null_masked_indeterminado'] for r in results)
     out = dict(script=SCRIPT, script_sha256=shas[SCRIPT], cse_offcompleteness_sha256=shas['src/cse_offcompleteness.py'],
@@ -524,6 +602,7 @@ def run(a):
                turbo_params=C.TURBO, slices_used=C.SLICES, window=WIN_TAG, channel_index=C.CHAN_IDX,
                phase2_logs_sha256={info[k]['stem']: info[k]['log_sha256'] for k in (1, 2, 3)},
                recovered=nrec, denominator=C.N_CASES, completeness=comp, off_absence_classification=cls, verdict=text,
+               parcial=bool(parcial_reasons), parcial_reasons=parcial_reasons,
                false_alarm=dict(null_evaluable=n_ev, null_matches=n_fa, rate=(n_fa / n_ev) if n_ev else None,
                                 null_masked_indeterminado=n_mask, masked_offsets_flagged_Hz=sorted(flagged),
                                 blc1_track_MHz=list(track), mask_half_width_Hz=C.FREQ_TOL_HZ,
@@ -547,6 +626,10 @@ def run(a):
     with open(os.path.join(a.outdir, OUT_SHA), 'w', encoding='utf-8', newline='\n') as f:
         for name in (OUT_JSON, OUT_TSV): f.write('%s  %s\n' % (sha256_file(os.path.join(a.outdir, name)), name))
     if snr_parcial: print('AVISO (R-3): %s' % snr_motivo)
+    for r in results:
+        for h in r['blc1_shifted_hits_outside_mask']:
+            print('R-2/S-4 caso %d: hit deslocado %.7f MHz (%s da banda publicada): a %.1f Hz da borda da mascara e a %.1f Hz da borda da banda' % (
+                r['case'], h['freq_MHz'], h['side'], h['dist_from_mask_Hz'], h['dist_from_band_Hz']))
     print('CSE em dado real: recuperadas %d/%d = %.3f -> %s' % (nrec, C.N_CASES, comp, text))
     print('falsos alarmes (9b.2, descritivo): %d de %d posicoes nulas avaliaveis (%d "indeterminado (mascarado)", N-1)' % (n_fa, n_ev, n_mask))
     return 0

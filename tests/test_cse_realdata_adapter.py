@@ -52,7 +52,7 @@ def register(root, extra=()):
     lines = ['AUDITADO: Elyra Kryptos, teste, PREREG.md sha256 %s' % pre, 'AUDITADO: Elyra Voynich, teste, PREREG.md sha256 %s' % pre]
     for rel in COPY[1:] + [NULLS] + list(extra):
         lines.append('%s %s' % (rel, sha(os.path.join(root, rel))))
-    lines.append('src/cse_realdata_adapter.py %s' % sha(A.__file__))
+    lines.append('ADAPTADOR_ATUAL: sha256=%s' % sha(A.__file__))                  # S-1 (commit 11): so o sha ATUAL passa o portao
     lines.append(RANGE_LINE)
     wr(os.path.join(root, 'NOTES.md'), '\n'.join(lines) + '\n')
 
@@ -180,7 +180,7 @@ class TAdapter(unittest.TestCase):
             rc, err = self.quiet(self.args(out, '--dry-run')); self.assertEqual(rc, 3); self.assertIn('AUDITADO', err)
             wr(notes, '\n'.join(l for l in keep.splitlines() if not l.startswith(NULLS)))
             rc, err = self.quiet(self.args(out, '--dry-run')); self.assertEqual(rc, 3); self.assertIn('nao registrado', err)
-            wr(notes, '\n'.join(l for l in keep.splitlines() if not l.startswith('src/cse_realdata_adapter.py')))
+            wr(notes, '\n'.join(l for l in keep.splitlines() if not l.startswith(A.CURRENT_KEY)))
             rc, err = self.quiet(self.args(out, '--dry-run')); self.assertEqual(rc, 3); self.assertIn('cse_realdata_adapter', err)
         finally:
             wr(notes, keep)
@@ -391,7 +391,7 @@ class TAdapter(unittest.TestCase):
         self.assertEqual(A.SNR_OUT_MAX, 3)
         self.assertEqual(A.snr_partial(mk([True] * 12 + [False] * 3), (5.0, 5.4)), (3, False, None))   # 3 fora: ainda nao
         n, par, why = A.snr_partial(mk([True] * 11 + [False] * 4), (5.0, 5.4))
-        self.assertEqual((n, par), (4, True)); self.assertIn('(parcial)', why); self.assertIn('4 dos 15', why)
+        self.assertEqual((n, par), (4, True)); self.assertIn('(parcial) por faixa de S/N efetivo: 4/15 fora', why); self.assertNotIn('completude', why)
         self.assertEqual(A.snr_partial(mk([True] * 12 + [None] * 3), (5.0, 5.4))[:2], (3, False))       # None conta como fora
         self.assertEqual(A.snr_partial(mk([True] * 11 + [None] * 4), (5.0, 5.4))[:2], (4, True))
 
@@ -406,7 +406,8 @@ class TAdapter(unittest.TestCase):
             wr(notes, keep)
         f, d = outs['fora'], outs['dentro']
         self.assertEqual(f['snr_effective']['n_cases_out_of_range'], 15); self.assertTrue(f['snr_effective']['parcial'])
-        self.assertIn('(parcial): 15 dos 15', f['verdict']); self.assertIn('fora da faixa registrada', f['verdict'])
+        self.assertIn('(parcial) por faixa de S/N efetivo: 15/15 fora', f['verdict']); self.assertIn('fora da faixa registrada', f['verdict'])
+        self.assertIn('faixa_snr_efetivo', f['parcial_reasons']); self.assertNotIn('faixa_snr_efetivo', d['parcial_reasons'])   # S-2
         self.assertEqual(d['snr_effective']['n_cases_out_of_range'], 0); self.assertFalse(d['snr_effective']['parcial']); self.assertNotIn('fora da faixa registrada', d['verdict'])   # (o '(parcial)' da completude < 50% e outro, do 9b.2)
         self.assertEqual((f['recovered'], f['completeness'], f['off_absence_classification']), (d['recovered'], d['completeness'], d['off_absence_classification']))
         self.assertEqual([c['recovered'] for c in f['cases']], [c['recovered'] for c in d['cases']])   # descritivo: a recuperacao conta igual
@@ -418,7 +419,102 @@ class TAdapter(unittest.TestCase):
         hits = [h(982.0005, d), h(982.0010 + 300e-6, d), h(982.0000 - 499e-6, d + 0.01), h(982.0010 + 501e-6, d), h(982.0010 + 300e-6, d + 0.05), h(982.5, d)]
         got = A.shifted_blc1_hits(hits, mask, d)
         self.assertEqual([round(r['dist_from_mask_Hz']) for r in got], [499, 300])           # ordenado por frequencia
+        self.assertEqual([round(r['dist_from_band_Hz']) for r in got], [599, 400])           # S-4: + 100 Hz (mascara = banda +- 100 Hz)
         self.assertEqual(sorted(r['freq_MHz'] for r in got), [r['freq_MHz'] for r in got])
+
+    # --- commit 11, S-1: o portao aceita SO o sha atual do adaptador; os antigos (que continuam no NOTES como historico) falham
+    OLD = {'7f222ded093d0a8e45ca3f9831944ee2771c7a21332a2abe1032baf9fbbc2833': 'commit 8', '5bec605e8e5c99fce145cf27c42f13e37fff3f93b530449293172de9f36bc46e': 'commit 9',
+           '917afcaeba19029fcee17209dfb00b33f997c8e4f871e3272579531c54f2c33c': 'commit 10'}
+
+    def test_s1_gate_accepts_only_current_sha(self):
+        me = sha(A.__file__); notes = os.path.join(self.root, 'NOTES.md'); keep = rd(notes)
+        try:
+            self.assertEqual(A.adapter_gate(self.root, me), me)                              # o atual passa
+            hist = keep + ''.join('- `src/cse_realdata_adapter.py`: sha256 %s (historico, %s)\n' % (k, v) for k, v in self.OLD.items())
+            wr(notes, hist)                                                                   # os antigos aparecem no NOTES como texto, como no repositorio real
+            self.assertEqual(A.adapter_gate(self.root, me), me)
+            for old, tag in self.OLD.items():
+                self.assertIn(old, rd(notes))
+                with self.assertRaises(B.Parar, msg=tag) as cm: A.adapter_gate(self.root, old)    # ... e mesmo assim falham
+                self.assertIn('REVOGADO', str(cm.exception)); self.assertIn('S-1', str(cm.exception))
+            with self.assertRaises(B.Parar) as cm: A.adapter_gate(self.root, '1' * 64)        # desconhecido: nao e o atual
+            self.assertIn('so o adaptador atual passa', str(cm.exception))
+            # sem linha ADAPTADOR_ATUAL: PARAR, mesmo com o sha do adaptador escrito em outro lugar do NOTES
+            wr(notes, '\n'.join(l for l in keep.splitlines() if not l.startswith(A.CURRENT_KEY)) + '\n- src/cse_realdata_adapter.py %s\n' % me)
+            with self.assertRaises(B.Parar) as cm: A.adapter_gate(self.root, me)
+            self.assertIn(A.CURRENT_KEY, str(cm.exception))
+            # a ULTIMA linha ADAPTADOR_ATUAL vale (o NOTES so cresce): o antigo deixa de ser o atual
+            wr(notes, keep + 'ADAPTADOR_ATUAL: sha256=%s\n' % ('2' * 64))
+            with self.assertRaises(B.Parar): A.adapter_gate(self.root, me)
+            self.assertEqual(A.adapter_gate(self.root, '2' * 64), '2' * 64)
+            # linha ADAPTADOR_REVOGADO do NOTES revoga mesmo o sha que seria o atual; linha atual revogada tambem PARA
+            wr(notes, keep + 'ADAPTADOR_REVOGADO: sha256=%s\n' % me)
+            with self.assertRaises(B.Parar) as cm: A.adapter_gate(self.root, me)
+            self.assertIn('REVOGADO', str(cm.exception))
+            wr(notes, keep + 'ADAPTADOR_ATUAL: sha256=%s\n' % list(self.OLD)[1])
+            with self.assertRaises(B.Parar) as cm: A.adapter_gate(self.root, list(self.OLD)[1])
+            self.assertIn('REVOGADO', str(cm.exception))
+            for bad in ('ADAPTADOR_ATUAL: sha256=xyz', 'ADAPTADOR_REVOGADO: abc'):          # linha ilegivel => PARAR
+                wr(notes, keep + bad + '\n')
+                with self.assertRaises(B.Parar): A.adapter_gate(self.root, me)
+        finally:
+            wr(notes, keep)
+
+    def test_s1_old_sha_fails_end_to_end_and_current_passes(self):
+        notes = os.path.join(self.root, 'NOTES.md'); keep = rd(notes); out = os.path.join(self.tmp, 'out_s1')
+        try:
+            rc, err = self.quiet(self.args(out, '--dry-run')); self.assertEqual(rc, 0, err)    # o atual passa (portao completo, via main)
+            old = list(self.OLD)[1]                                                           # 5bec605e: "rejeitado" so de intencao no commit 10
+            wr(notes, keep.replace('ADAPTADOR_ATUAL: sha256=%s' % sha(A.__file__), 'ADAPTADOR_ATUAL: sha256=%s' % old))
+            rc, err = self.quiet(self.args(out, '--dry-run')); self.assertEqual(rc, 3); self.assertIn('REVOGADO', err)
+        finally:
+            wr(notes, keep)
+        self.assertFalse(os.path.exists(out))
+
+    def test_s1_real_notes_current_and_revoked_lines(self):
+        notes = rd(os.path.join(ROOT, 'NOTES.md')); me = sha(A.__file__)
+        self.assertEqual(A.adapter_gate(ROOT, me), me)                                        # o NOTES REAL aponta para o adaptador deste repositorio
+        lines = [l.strip() for l in notes.splitlines()]
+        cur = [l for l in lines if l.startswith(A.CURRENT_KEY + ':')]
+        self.assertEqual(cur[-1], 'ADAPTADOR_ATUAL: sha256=%s' % me)
+        for old in self.OLD:
+            self.assertIn('ADAPTADOR_REVOGADO: sha256=%s' % old, lines); self.assertIn(old, A.REVOKED_ADAPTER_SHA256)
+        self.assertEqual(set(A.REVOKED_ADAPTER_SHA256), set(self.OLD)); self.assertNotIn(me, A.REVOKED_ADAPTER_SHA256)
+
+    # --- commit 11, S-2: o veredito diz por que e "(parcial)", com redacao distinta para cada motivo
+    def test_s2_verdict_states_the_parcial_reason(self):
+        c_low, c_ok = A.classify(7), A.classify(12)
+        faixa_motivo = A.snr_partial([dict(snr_eff_in_range=False)] * 4 + [dict(snr_eff_in_range=True)] * 11, (5.0, 5.4))[2]
+        t, r = A.build_verdict(c_low[2], c_low[1], False, None)                                # so completude < 50%
+        self.assertEqual(r, ['completude_9d8']); self.assertIn('(parcial) por completude do CSE (9b.2, 9d.8): recuperadas 7/15', t)
+        self.assertNotIn('faixa de S/N efetivo', t)
+        t, r = A.build_verdict(c_ok[2], c_ok[1], True, faixa_motivo)                           # so faixa de S/N efetivo
+        self.assertEqual(r, ['faixa_snr_efetivo']); self.assertIn('(parcial) por faixa de S/N efetivo: 4/15 fora', t)
+        self.assertNotIn('por completude', t)
+        t, r = A.build_verdict(c_low[2], c_low[1], True, faixa_motivo)                         # os dois, cumulativos, cada um com a sua redacao
+        self.assertEqual(r, ['completude_9d8', 'faixa_snr_efetivo'])
+        self.assertIn('(parcial) por completude do CSE', t); self.assertIn('(parcial) por faixa de S/N efetivo: 4/15 fora', t)
+        t, r = A.build_verdict(c_ok[2], c_ok[1], False, None)                                  # nenhum: sem "(parcial)"
+        self.assertEqual(r, []); self.assertNotIn('(parcial)', t)
+
+    # --- commit 11, S-3: integracao quase constante PARA por arquivo em validate_inputs (exit 3)
+    def test_s3_near_constant_file_stops_in_validate_inputs(self):
+        rng = np.random.default_rng(SEED + 1103)
+        near = (10.0 + 1e-6 * rng.choice([-1.0, 0.0, 1.0], size=A.NWIN)).astype('<f4')       # != constante em f4, desvio ~8e-7 <= 1e-6 x mediana (~1)
+        self.assertTrue((near != near[0]).any()); self.assertLessEqual(float(near.astype('f8').std()), 1e-6)
+        A.check_integrations(near, 'um_arquivo_1D')                                              # o R-5 (valores iguais) nao pega: o S-3 e que pega
+        raw, logs = self._raw_with('s3', near, stem_idx=1, i=40, whole=True)
+        with self.assertRaises(B.Parar) as cm:
+            A.validate_inputs(self.root, raw, logs, os.path.join(self.root, P1), os.path.join(self.root, MR))
+        self.assertIn('S-3', str(cm.exception)); self.assertIn('int_0040', str(cm.exception))
+        out = os.path.join(self.tmp, 'out_s3')
+        argv = ['--root', self.root, '--rawdir', raw, '--logdir', logs, '--null-offsets', NULLS, '--outdir', out]
+        with registered_turbo(): rc, err = self.quiet(argv)
+        self.assertEqual(rc, 3); self.assertIn('S-3', err); self.assertFalse(os.path.exists(os.path.join(out, A.OUT_JSON)))
+        shutil.rmtree(raw); shutil.rmtree(logs)
+        A.check_file_stds({'a': 1.0, 'b': 1.1, 'c': 0.9})                                         # ruido normal passa
+        with self.assertRaises(B.Parar): A.check_file_stds({'a': 1.0, 'b': 1.1, 'c': 9e-7})
+        A.check_file_stds({'unico': 0.0})                                                          # < 2 arquivos: nada a comparar
 
     # --- commit 10, R-6: arquivo real dos 400 offsets (sintetico), sha no NOTES e no MANIFEST; contagens
     def test_r6_real_offsets_file(self):
