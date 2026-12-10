@@ -8,7 +8,7 @@
 #   2. testes: instala requirements.lock (Python 3.13, como o ambiente de referencia), aplica o patch de 1 linha do
 #      turbo-seti 2.3.2 REGISTRADO pela SETI (Adendo 1b: so a mensagem de log; mantem `%i` e converte o ndarray com
 #      `int(...ravel()[0]...)`; find_doppler.py passa de 5589bfa9... para 6af918f3..., os dois shas registrados em
-#      /workspace/seti/data/turboseti_patch.txt da SETI) e roda as tres suites em tests/.
+#      /workspace/seti/data/turboseti_patch.txt da SETI) e roda as quatro suites em tests/.
 #
 # NAO baixa NENHUM dado do BLC1 nem consulta o servidor do Archive: o unico acesso de rede e o `pip install` do
 # requirements.lock (PyPI) e o servidor http local em 127.0.0.1 que tests/test_blc1_fetch.py abre sozinho.
@@ -68,15 +68,17 @@ jobs:
           test -z "$(git status --porcelain)" || { git status --short; git diff --stat; exit 1; }
 
   tests:
-    name: testes (37 / 6 / 8)
+    name: testes (37 / 6 / 8 / 13)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      # Minimos esperados (conferidos localmente em 2026-12-09, commit 5 92d24752: 37 / 6 / 8, sem pulados). Se um commit futuro
+      # Minimos esperados (conferidos localmente em 2026-12-09, commit 8 ad5dfac1: 37 / 6 / 8 / 13 = 64, sem pulados; as tres primeiras
+      # suites ja valiam 37 / 6 / 8 no commit 5 92d24752 e a quarta, test_cse_realdata_adapter, entrou no commit 8). Se um commit futuro
       # ACRESCENTAR testes, nada quebra; se testes sumirem ou forem pulados em silencio, o job falha.
       MIN_BLC1_FETCH: "37"
       MIN_CSE: "6"
       MIN_INTERMOD: "8"
+      MIN_CSE_REALDATA: "13"
     steps:
       # actions/checkout v4.4.0
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -141,6 +143,7 @@ jobs:
           run_suite test_blc1_fetch "$MIN_BLC1_FETCH"
           run_suite test_cse_offcompleteness "$MIN_CSE"
           run_suite test_intermod_pair_fil "$MIN_INTERMOD"
+          run_suite test_cse_realdata_adapter "$MIN_CSE_REALDATA"
       - name: Os testes nao sujaram a arvore
         run: |
           set -euo pipefail
