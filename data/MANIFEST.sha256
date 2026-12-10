@@ -886,3 +886,6 @@ ac6cc9239f9d73ff71e2f91436f24828a4f356a2b76f0d99e6115d56c6e2519b  README.md  # c
 4ee57d2e6ab032b849a9a3ce184dadc2d9093b1ffd4f12cb783cd9feea95c11f  NOTES.md  # commit 15: secao Commit 15 (BLC1_FETCH/ADAPTADOR ATUAL e REVOGADO, PLANO_REVOGADO, HEADER_REF_REVOGADO, A-1, A-2) (so acrescimo)
 4ba3f6dd24eec32c0f038e1bdbf1ecd44a9fd021a84add8f649a5e2f3c61f8ca  NOTES.md  # linhas de auditoria do commit 15 (c8ec993d; piso 280dad6f): AUDITADO da Kryptos e da Voynich, com o item de condicoes (so acrescimo)
 72baf23bb9bb3204cf54dcef1a3f88ac1fca989c643c85dd504b94795e79f180  tests/test_blc1_fetch.py  # linhas de auditoria do commit 15: teste T15 k14_1 independente do estado do NOTES real (so teste)
+bc33e56748ba86aa6a7d42ac96709de0e1d127dfa61b72b911a47b9a7f3c2d55  README.md  # seguimento do commit 15: piso de data da AUDITADO em UTC (F15-3/K15-3); limite declarado da releitura de cabecalho
+9f76c8924da24db9196c18d7acaa6f085e0b2ba6e190fe82c9947eb55206f039  tools/w22_header_anchor_probe.py  # seguimento do commit 15: sonda separada W-22 (plano interino da Kryptos), so leitura local, sem rede
+3bf2adf155ce06eac1262f3b6672f2866b880246c6e30f55c25ab7c1ef5c073e  NOTES.md  # seguimento do commit 15: F15-3/K15-3, limite do README, W-22 em aberto + plano interino, F15-4, K15-2 (so acrescimo)
