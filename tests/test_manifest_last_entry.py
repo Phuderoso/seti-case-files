@@ -42,6 +42,10 @@ class TManifestLastEntry(unittest.TestCase):
             self.assertNotEqual(bad.returncode, 0); self.assertIn('a.txt: FAILED', bad.stdout)
             with open(m, 'a', encoding='utf-8') as f: f.write('lixo sem sha\n')         # linha nao reconhecida => saida diferente de 0 e aviso
             rc, out, err = last_entries(m); self.assertNotEqual(rc, 0); self.assertIn('LINHA NAO RECONHECIDA', err)
+            with open(m, 'w', encoding='utf-8', newline='') as f: f.write('%s  a.txt\r\n%s  b.txt\n' % (sha(a_new), sha(b)))        # commit 13 (T-3a): CRLF => recusado em voz alta
+            rc, out, err = last_entries(m); self.assertNotEqual(rc, 0); self.assertIn('LINHA COM CR 1', err); self.assertNotIn('a.txt\r', out)
+            with open(m, 'w', encoding='utf-8', newline='') as f: f.write('\r\n%s  b.txt\n' % sha(b))                                       # linha so com CR tambem
+            rc, out, err = last_entries(m); self.assertNotEqual(rc, 0); self.assertIn('LINHA COM CR 1', err)
         finally:
             shutil.rmtree(d, ignore_errors=True)
 
@@ -55,7 +59,8 @@ class TManifestLastEntry(unittest.TestCase):
             r = subprocess.run(['sha256sum', '-c', '--ignore-missing', lp], cwd=ROOT, capture_output=True, text=True)
             failed = [l for l in r.stdout.splitlines() if l.endswith('FAILED')]
             self.assertEqual((failed, r.returncode), ([], 0), r.stdout[-2000:] + r.stderr[-500:])
-            self.assertGreater(sum(1 for l in r.stdout.splitlines() if l.endswith(': OK')), 100)
+            n_ok = sum(1 for l in r.stdout.splitlines() if l.endswith(': OK'))
+            self.assertGreaterEqual(n_ok, 121)          # commit 13 (T-3b/T-4): --ignore-missing esconde caminho trocado; o minimo de OK impede que "0 FAILED" seja so porque nada foi conferido
         finally:
             shutil.rmtree(d, ignore_errors=True)
         self.assertIn('%s  rfi_sources/SOURCES.tsv' % hashlib.sha256(open(os.path.join(ROOT, 'rfi_sources', 'SOURCES.tsv'), 'rb').read()).hexdigest(), out.splitlines())

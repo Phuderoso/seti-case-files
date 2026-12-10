@@ -3,6 +3,7 @@
 raw_buffers_blc1_<stem>.sha256) geradas aqui com setigen (ruido gaussiano, seed 20261209), num repositorio temporario. Nenhum dado de BLC1,
 nenhuma rede. Os cabecalhos sao os do relatorio REAL da fase 1 (run 48485660934), que so tem metadados de cabecalho."""
 import contextlib, hashlib, io, json, os, shutil, socket, sys, tempfile, unittest
+from unittest import mock
 import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE); sys.path.insert(0, os.path.join(ROOT, 'src'))
 import cse_realdata_adapter as A
@@ -53,6 +54,7 @@ def register(root, extra=()):
     for rel in COPY[1:] + [NULLS] + list(extra):
         lines.append('%s %s' % (rel, sha(os.path.join(root, rel))))
     lines.append('ADAPTADOR_ATUAL: sha256=%s' % sha(A.__file__))                  # S-1 (commit 11): so o sha ATUAL passa o portao
+    lines.append('BLC1_FETCH_ATUAL: sha256=%s' % sha(os.path.join(root, 'src/blc1_fetch.py')))   # commit 13: o portao do adaptador tambem exige o blc1_fetch.py ATUAL e nao revogado
     lines.append(RANGE_LINE)
     wr(os.path.join(root, 'NOTES.md'), '\n'.join(lines) + '\n')
 
@@ -424,7 +426,8 @@ class TAdapter(unittest.TestCase):
 
     # --- commit 11, S-1: o portao aceita SO o sha atual do adaptador; os antigos (que continuam no NOTES como historico) falham
     OLD = {'7f222ded093d0a8e45ca3f9831944ee2771c7a21332a2abe1032baf9fbbc2833': 'commit 8', '5bec605e8e5c99fce145cf27c42f13e37fff3f93b530449293172de9f36bc46e': 'commit 9',
-           '917afcaeba19029fcee17209dfb00b33f997c8e4f871e3272579531c54f2c33c': 'commit 10'}
+           '917afcaeba19029fcee17209dfb00b33f997c8e4f871e3272579531c54f2c33c': 'commit 10',
+           'c2685921fbdea3d430fc19b900ad2bc6af1d6a142e33cf61676f9d5c07f37df3': 'commits 11 e 12 (superseded by commit 13)'}
 
     def test_s1_gate_accepts_only_current_sha(self):
         me = sha(A.__file__); notes = os.path.join(self.root, 'NOTES.md'); keep = rd(notes)
@@ -470,6 +473,43 @@ class TAdapter(unittest.TestCase):
         finally:
             wr(notes, keep)
         self.assertFalse(os.path.exists(out))
+
+    # --- commit 13: o portao do adaptador honra BLC1_FETCH_ATUAL / BLC1_FETCH_REVOGADO (antes: qualquer blc1_fetch.py com sha registrado em QUALQUER lugar do NOTES passava)
+    def test_c13_gate_refuses_revoked_or_not_current_blc1_fetch(self):
+        notes = os.path.join(self.root, 'NOTES.md'); keep = rd(notes); out = os.path.join(self.tmp, 'out_c13')
+        fetch_sha = sha(os.path.join(self.root, 'src/blc1_fetch.py')); old_fetch = 'da65decc85d203d40ad52bdafa452bda0951213910f67c778bebea3ad0665a6e'
+        c12_fetch = '82692f065f4e57711322a21272b6232bcffd8ceec1bd9eaf5e6d3fb2d9be428e'
+        def gate(txt=None, revoked=None):
+            if txt is not None: wr(notes, txt)
+            ctx = mock.patch.dict(B.REVOKED_FETCH_SHA256, revoked or {})
+            with ctx: return self.quiet(self.args(out, '--dry-run'))
+        try:
+            rc, err = gate(); self.assertEqual(rc, 0, err)                                                # o blc1_fetch.py atual passa (portao completo, via main)
+            self.assertEqual(A.check_gate(self.root, [NULLS])['src/blc1_fetch.py'], fetch_sha)
+            # (1) o sha do script esta registrado no NOTES (como sempre) mas tambem na linha REVOGADO => antes passava, agora PARA
+            rc, err = gate(keep + 'BLC1_FETCH_REVOGADO: sha256=%s\n' % fetch_sha); self.assertEqual(rc, 3); self.assertIn('REVOGADO', err); self.assertIn('blc1_fetch.py', err)
+            # (2) a lista do CODIGO do blc1_fetch revoga o sha da copia
+            rc, err = gate(keep, {fetch_sha: 'teste'}); self.assertEqual(rc, 3); self.assertIn('REVOGADO', err)
+            # (3) ATUAL aponta para o da65decc (revogado no codigo): PARAR; e para o do commit 12: PARAR
+            for bad in (old_fetch, c12_fetch):
+                rc, err = gate(keep + 'BLC1_FETCH_ATUAL: sha256=%s\n' % bad); self.assertEqual(rc, 3, bad); self.assertIn('REVOGADO', err)
+            # (4) ATUAL e outro sha qualquer, sem linha, ou ilegivel: PARAR (so o script atual passa)
+            rc, err = gate(keep + 'BLC1_FETCH_ATUAL: sha256=%s\n' % ('2' * 64)); self.assertEqual(rc, 3); self.assertIn('so o script atual passa', err)
+            rc, err = gate('\n'.join(l for l in keep.splitlines() if not l.startswith('BLC1_FETCH_ATUAL')) + '\n- src/blc1_fetch.py %s\n' % fetch_sha); self.assertEqual(rc, 3); self.assertIn('BLC1_FETCH_ATUAL', err)
+            rc, err = gate(keep + 'BLC1_FETCH_ATUAL: sha256=xyz\n'); self.assertEqual(rc, 3); self.assertIn('ilegivel', err)
+            # (5) o sha antigo como TEXTO no NOTES (historico) nao atrapalha o atual
+            rc, err = gate(keep + '- historico: blc1_fetch.py %s e %s\n' % (old_fetch, c12_fetch)); self.assertEqual(rc, 0, err)
+        finally:
+            wr(notes, keep)
+        self.assertFalse(os.path.exists(out))
+
+    def test_c13_real_notes_current_fetch_and_revoked_lines(self):
+        notes = rd(os.path.join(ROOT, 'NOTES.md')); me = sha(os.path.join(ROOT, 'src/blc1_fetch.py'))
+        self.assertEqual(B.fetch_gate(ROOT, notes), [])                                                 # o NOTES REAL aponta para o blc1_fetch.py deste repositorio
+        lines = [l.strip() for l in notes.splitlines()]
+        self.assertEqual([l for l in lines if l.startswith('BLC1_FETCH_ATUAL:')][-1], 'BLC1_FETCH_ATUAL: sha256=%s' % me)
+        for old in ('da65decc85d203d40ad52bdafa452bda0951213910f67c778bebea3ad0665a6e', '82692f065f4e57711322a21272b6232bcffd8ceec1bd9eaf5e6d3fb2d9be428e'):
+            self.assertIn('BLC1_FETCH_REVOGADO: sha256=%s' % old, lines); self.assertIn(old, B.REVOKED_FETCH_SHA256)
 
     def test_s1_real_notes_current_and_revoked_lines(self):
         notes = rd(os.path.join(ROOT, 'NOTES.md')); me = sha(A.__file__)

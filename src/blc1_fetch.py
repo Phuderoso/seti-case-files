@@ -20,7 +20,13 @@ Fases (--phase):
 Qualquer falha das checagens => PARAR (exit 3), sem tentar contornar. Nunca usa -k / verificacao de TLS desligada. Nao imprime segredos.
 Commit 12: este script NAO tem caminho de GET sem Range para dados (Net.request so faz HEAD; toda leitura de corpo passa por Net.range_get, que exige 206 e le no
 maximo pedido+1 bytes); check_disk confere o piso de 15 GB em --rawdir E no diretorio de saida reduzida (--reduced-dir, padrao a raiz do repositorio);
-o portao exige o sha DESTE script na linha BLC1_FETCH_ATUAL do NOTES e recusa os revogados (da65decc...). Sem proxy, sem host alternativo, TLS sempre verificado.
+o portao exige o sha DESTE script na linha BLC1_FETCH_ATUAL do NOTES e recusa os revogados (da65decc...). Sem proxy, sem host alternativo. TLS: a verificacao de certificado so existe para URL https,
+e as URLs do PLANO sao http puro: o TLS NAO protege o caminho real de dados; a defesa e o md5 (que vem da mesma origem, 9e.6/9f.4: corrupcao e adulteracao casual, nao autenticacao forte) mais a leitura dupla das fatias.
+Commit 13 (endurecimento, sem mudanca de metodo): (1) LISTA DE HOSTS PERMITIDOS derivada do plano fixado (so os pares host:porta das URLs do plano; qualquer outro host, ou
+redirecionamento para fora, => PARAR antes de conectar; sem lista configurada => PARAR); (2) canary.json e invalidado ATOMICAMENTE no inicio do canario (o antigo vai de lado por
+rename e um canary.json ok=false/'in_progress' o substitui) e termina ok=false em QUALQUER excecao (nao so Parar); grava script_sha256 e a fase 2 so aceita o canario feito por ESTE
+script; (2b, U-2) canary e phase2 so abrem com uma linha AUDITADO de Kryptos E de Voynich que cite JUNTOS o sha do PREREG.md, o do ultimo adendo em vigor (9f) e o sha deste script
+(a linha do 9e sozinha, ou uma linha de outro sha de script, nao conta); (2c, U-1) Content-Range com total '*' ou diferente do tamanho esperado => PARAR; (3) --dry-run sai com codigo != 0 se o script (em execucao ou no repositorio) estiver revogado ou nao for o ATUAL do NOTES; (4) todo arquivo aberto e fechado (sem ResourceWarning).
 """
 import argparse, csv, datetime, hashlib, http.client, json, os, re, shutil, socket, ssl, struct, sys, time, urllib.parse
 
@@ -36,6 +42,7 @@ FETCH_CURRENT_TAG = 'BLC1_FETCH_ATUAL'      # linha do NOTES (inicio de linha) "
 FETCH_REVOKED_TAG = 'BLC1_FETCH_REVOGADO'   # linhas do NOTES "BLC1_FETCH_REVOGADO: sha256=<64 hex>" (uniao com a lista abaixo)
 REVOKED_FETCH_SHA256 = {     # versoes anteriores deste script, REVOGADAS para toda leitura atras do portao (canary, phase1, phase2); o sha deste script nao pode estar aqui
     'da65decc85d203d40ad52bdafa452bda0951213910f67c778bebea3ad0665a6e': 'commits 5 a 11: canario por GET inteiro; check_disk so do --rawdir',
+    '82692f065f4e57711322a21272b6232bcffd8ceec1bd9eaf5e6d3fb2d9be428e': 'commit 12: superseded by commit 13 fail-closed fixes (lista de hosts permitidos, canary.json invalidado e com script_sha256, --dry-run fechado)',
 }
 CANARY_MAX_AGE_H = 48             # 9c.2
 USER_AGENT = 'blc1_fetch/1.0 (seti-case-files; leitura por Range)'
@@ -64,6 +71,18 @@ def parse_utc(s):
     d = datetime.datetime.fromisoformat(str(s).replace('Z', '+00:00'))
     if d.tzinfo is None: raise Parar('timestamp sem fuso (esperado UTC com Z): %r' % (s,))
     return d.astimezone(datetime.timezone.utc)
+
+def read_text(p):
+    with open(p, encoding='utf-8') as f:
+        return f.read()
+
+def read_bytes(p):
+    with open(p, 'rb') as f:
+        return f.read()
+
+def load_json(p):
+    with open(p, encoding='utf-8') as f:
+        return json.load(f)
 
 def sha256_file(p):
     h = hashlib.sha256()
@@ -181,18 +200,51 @@ def window_offsets(h, hlen, fcen, nwin):
     return dict(status='ok', ch_c=ch_c, lo=lo, nwin=nwin, first=hlen + lo * bpc, stride=nch * bpc, length=nwin * bpc)
 
 # ---------------------------------------------------------------- HTTP (um unico cliente para tudo)
+def endpoint_of(u):
+    """(host em minusculas, porta) de uma URL http/https; esquema estranho, usuario:senha na URL, porta invalida ou host vazio => PARAR."""
+    p = urllib.parse.urlsplit(u)
+    if p.scheme not in ('http', 'https'): raise Parar('esquema nao suportado: ' + p.scheme)
+    if p.username is not None or p.password is not None: raise Parar('URL com usuario/senha recusada')
+    try: port = p.port
+    except ValueError: raise Parar('porta invalida na URL')
+    host = (p.hostname or '').lower()
+    if not host: raise Parar('URL sem host')
+    return host, (port or (443 if p.scheme == 'https' else 80))
+
+def plan_hosts(plan):
+    """Commit 13: lista de hosts permitidos = os pares (host, porta) das URLs do PLANO fixado (blc1_fetch_plan.tsv, sha registrado no NOTES). So estes."""
+    return frozenset(endpoint_of(r['url']) for r in plan if r.get('url'))
+
 class Net(object):
-    def __init__(self, timeout=60, pause=0.0):
+    def __init__(self, timeout=60, pause=0.0, allowed_hosts=None):
+        """allowed_hosts: iteravel de (host, porta) vindo do plano fixado (plan_hosts). None/vazio => nenhuma conexao e aberta (falha fechada)."""
         self.timeout = timeout; self.pause = pause; self.requests = 0
+        self.allowed = frozenset((str(h).lower(), int(pt)) for h, pt in (allowed_hosts or ()))
+
+    def check_host(self, u):
+        ep = endpoint_of(u)
+        if not self.allowed: raise Parar('sem lista de hosts permitidos (a do plano fixado): nenhuma conexao e aberta (commit 13)')
+        if ep not in self.allowed:
+            raise Parar('host %s:%d fora da lista de hosts permitidos (so os do plano fixado: %s) (commit 13)' % (ep[0], ep[1], ', '.join('%s:%d' % h for h in sorted(self.allowed))))
+        return ep
+
+    def refuse_redirect(self, url, status, hdrs):
+        """3xx nunca e seguido. Se o Location aponta para fora da lista de hosts permitidos, a mensagem diz isso (so o host, nunca a URL inteira)."""
+        if not 300 <= status < 400: return
+        loc = hdrs.get('location', '')
+        try: tgt = endpoint_of(urllib.parse.urljoin(url, loc)) if loc else None
+        except Parar: tgt = None
+        if tgt is None or tgt not in self.allowed:
+            raise Parar('redirecionamento %d para host fora da lista de hosts permitidos (%s): nunca seguido (commit 13)' % (status, '%s:%d' % tgt if tgt else 'destino ilegivel'))
+        raise Parar('redirecionamento %d nunca e seguido (commit 13)' % status)
 
     def _conn(self, u):
+        host, port = self.check_host(u)          # commit 13: lista de hosts permitidos ANTES de abrir qualquer conexao
         p = urllib.parse.urlsplit(u)
         if p.scheme == 'https':
-            c = http.client.HTTPSConnection(p.hostname, p.port or 443, timeout=self.timeout, context=ssl.create_default_context())  # verificacao ligada, sempre
-        elif p.scheme == 'http':
-            c = http.client.HTTPConnection(p.hostname, p.port or 80, timeout=self.timeout)
+            c = http.client.HTTPSConnection(host, port, timeout=self.timeout, context=ssl.create_default_context())  # https: verificacao de certificado ligada, sempre (as URLs do plano sao http: sem TLS, ver U-5)
         else:
-            raise Parar('esquema nao suportado: ' + p.scheme)
+            c = http.client.HTTPConnection(host, port, timeout=self.timeout)
         path = p.path + ('?' + p.query if p.query else '')
         return c, path
 
@@ -210,6 +262,7 @@ class Net(object):
             r = c.getresponse()
             hdrs = {k.lower(): v for k, v in r.getheaders()}
             self.requests += 1
+            self.refuse_redirect(url, r.status, hdrs)
             return r.status, hdrs, b''
         except Parar:
             raise
@@ -220,9 +273,10 @@ class Net(object):
         finally:
             c.close()
 
-    def range_get(self, url, a, b):
+    def range_get(self, url, a, b, expected_total=None):
         """Leitura Range (9e, Q4 da Kryptos): confere o status e o Content-Range ANTES de ler o corpo; nunca le mais que (tamanho pedido + 1) bytes;
-        resposta 200 (arquivo inteiro) ou corpo maior que o pedido => PARAR sem baixar o resto. Devolve (corpo, total)."""
+        resposta 200 (arquivo inteiro) ou corpo maior que o pedido => PARAR sem baixar o resto. Commit 13 (U-1, 9f.3.2): o total do Content-Range tem de ser
+        NUMERICO ('*' => PARAR) e, se expected_total vier, IGUAL a ele (antes do corpo ser lido). Devolve (corpo, total)."""
         want = b - a + 1
         if a < 0 or want < 1 or want > MAX_RANGE_BYTES:
             raise Parar('faixa Range %d-%d invalida ou maior que %d B (commit 12): leitura Range nunca vira download do arquivo' % (a, b, MAX_RANGE_BYTES))
@@ -232,10 +286,14 @@ class Net(object):
             c.request('GET', path, headers={'User-Agent': USER_AGENT, 'Accept-Encoding': 'identity', 'Connection': 'close', 'Range': 'bytes=%d-%d' % (a, b)})
             r = c.getresponse(); h = {k.lower(): v for k, v in r.getheaders()}
             self.requests += 1
+            self.refuse_redirect(url, r.status, h)
             if r.status != 206:
                 raise Parar('Range %d-%d: status %d (esperado 206) em %s; corpo NAO lido' % (a, b, r.status, url.rsplit('/', 1)[-1]))
             m = re.match(r'bytes (\d+)-(\d+)/(\d+|\*)$', h.get('content-range', ''))
             if not m or int(m.group(1)) != a or int(m.group(2)) != b: raise Parar('Content-Range inesperado: %r; corpo NAO lido' % h.get('content-range'))
+            if not m.group(3).isdigit(): raise Parar('Content-Range com total %r (9f.3.2 exige o total exato do arquivo); corpo NAO lido' % m.group(3))
+            if expected_total is not None and int(m.group(3)) != int(expected_total):
+                raise Parar('Content-Range total %s != %d esperado (9f.3.2); corpo NAO lido' % (m.group(3), int(expected_total)))
             cl = h.get('content-length')
             if cl is not None and cl.isdigit() and int(cl) != want: raise Parar('Content-Length %s != %d pedidos; corpo NAO lido' % (cl, want))
             buf = bytearray()
@@ -244,7 +302,7 @@ class Net(object):
                 if not part: break
                 buf += part
             if len(buf) != want: raise Parar('corpo com %s%d B, pedidos %d' % ('mais de ' if len(buf) > want else '', len(buf), want))
-            return bytes(buf), (int(m.group(3)) if m.group(3).isdigit() else None)
+            return bytes(buf), int(m.group(3))
         except Parar:
             raise
         except ssl.SSLError as ex:
@@ -257,7 +315,7 @@ class Net(object):
 # ---------------------------------------------------------------- portoes
 def read_notes(root):
     p = os.path.join(root, 'NOTES.md')
-    return open(p, encoding='utf-8').read() if os.path.exists(p) else ''
+    return read_text(p) if os.path.exists(p) else ''
 
 def fetch_gate(root, notes):
     """Commit 12: o script SO roda com o seu proprio sha ATUAL (a mesma ideia do adaptador, S-1). O sha do script em execucao E o da copia
@@ -308,10 +366,43 @@ def audit_gate(root):
     if miss: return False, 'faltam registros AUDITADO (com o sha256 do PREREG.md completo %s...) de: %s' % (pre[:8], ', '.join(miss))
     return True, 'ok'
 
-def need_audit_gate(args, root):
+ADDENDUM_IN_FORCE = 'prereg_addenda/ADENDO_9f_BLC1.md'     # commit 13 (U-2): o ULTIMO adendo em vigor (fora do PREREG.md); um adendo mais novo na pasta => PARAR ate o script ser atualizado
+ADDENDUM_RE = re.compile(r'^ADENDO_9([a-z]?)_BLC1\.md$')
+
+def latest_addendum(root):
+    """o ultimo adendo do 9 na pasta prereg_addenda (ordem: 9 < 9b < 9c < ...). Devolve o caminho relativo ou None."""
+    d = os.path.join(root, 'prereg_addenda')
+    names = sorted((m.group(1), n) for n in (os.listdir(d) if os.path.isdir(d) else []) for m in [ADDENDUM_RE.match(n)] if m)
+    return 'prereg_addenda/' + names[-1][1] if names else None
+
+def audit_gate_strict(root):
+    """Commit 13 (U-2 da reauditoria da Kryptos ao commit 12). O audit_gate (9d.7) so confere o sha do PREREG.md, e o Adendo 9f e o script novo ficam FORA do PREREG.md; entao as linhas
+    AUDITADO do 9e continuavam abrindo o portao. Aqui, para canary e phase2: Kryptos E Voynich, cada uma com UMA linha AUDITADO que cite JUNTOS (1) o sha256 do PREREG.md completo,
+    (2) o sha256 do ultimo adendo em vigor (ADDENDUM_IN_FORCE) e (3) o sha256 do blc1_fetch.py EM EXECUCAO (que o fetch_gate ja exige igual ao da copia do repositorio e ao BLC1_FETCH_ATUAL).
+    Uma linha com outro sha de script (ou so com o PREREG, como as do 9e) nao conta. Devolve (ok, motivo)."""
+    last = latest_addendum(root)
+    if last != ADDENDUM_IN_FORCE:
+        return False, 'ultimo adendo da pasta (%s) != o adendo em vigor do script (%s): atualizar o script e a auditoria' % (last, ADDENDUM_IN_FORCE)
+    ap = os.path.join(root, ADDENDUM_IN_FORCE)
+    if not os.path.exists(ap): return False, 'adendo em vigor ausente: ' + ADDENDUM_IN_FORCE
+    pre, add, me = sha256_file(os.path.join(root, 'PREREG.md')), sha256_file(ap), sha256_file(os.path.abspath(__file__))
+    found = {}
+    for line in read_notes(root).splitlines():
+        m = re.search(r'AUDITADO:\s*(?:Elyra\s+)?(Kryptos|Voynich)\b', line)
+        if m and pre in line and add in line and me in line: found[m.group(1)] = True
+    miss = [n for n in ('Kryptos', 'Voynich') if n not in found]
+    if miss:
+        return False, ('faltam registros AUDITADO de: %s, cada um citando JUNTOS o sha256 do PREREG.md (%s...), do %s (%s...) e deste blc1_fetch.py (%s...) (commit 13, U-2)'
+                       % (', '.join(miss), pre[:8], os.path.basename(ADDENDUM_IN_FORCE), add[:8], me[:8]))
+    return True, 'ok'
+
+def need_audit_gate(args, root, strict=False):
     if not args.audited: raise Parar('leitura de bytes espectrais exige --audited')
     ok, why = audit_gate(root)
     if not ok: raise Parar('portao de auditoria fechado: ' + why)
+    if strict:
+        ok, why = audit_gate_strict(root)
+        if not ok: raise Parar('portao de auditoria fechado: ' + why)
     f = check_registered(root)
     if f: raise Parar('registro previo ausente: ' + '; '.join(f))
 
@@ -354,7 +445,7 @@ def query_url(band, scheme='http'):
 
 def parse_api_raw(path):
     """devolve (entradas_por_url, sha256, erro)."""
-    raw = open(path, 'rb').read(); sha = hashlib.sha256(raw).hexdigest()
+    raw = read_bytes(path); sha = hashlib.sha256(raw).hexdigest()
     try:
         js = json.loads(raw.decode('utf-8'), strict=False)
         data = js['data'] if isinstance(js, dict) else js
@@ -461,7 +552,7 @@ def phase_md5(args, root, net=None):
     od = os.path.join(root, 'runs', 'blc1'); os.makedirs(od, exist_ok=True)
     with open(os.path.join(od, 'md5_reconcile.tsv'), 'w', encoding='utf-8', newline='') as f:
         w = csv.DictWriter(f, fieldnames=cols, delimiter='	', lineterminator='\n'); w.writeheader(); [w.writerow(x) for x in out]
-    json.dump(res, open(os.path.join(od, 'md5_reconcile.json'), 'w'), indent=1, ensure_ascii=False)
+    with open(os.path.join(od, 'md5_reconcile.json'), 'w', encoding='utf-8') as f: json.dump(res, f, indent=1, ensure_ascii=False)
     import collections
     cnt = collections.Counter(x['status'] for x in out)
     print('md5 (9e):', dict(cnt))
@@ -475,7 +566,7 @@ def load_md5(root):
     """md5 reconciliado (9e) por URL; exige runs/blc1/md5_reconcile.json sem PARAR e os sha256 das respostas brutas no NOTES.md."""
     p = os.path.join(root, 'runs', 'blc1', 'md5_reconcile.json')
     if not os.path.exists(p): raise Parar('reconciliacao de md5 (9e) nao executada: rode --phase md5')
-    res = json.load(open(p, encoding='utf-8'))
+    res = load_json(p)
     if res.get('stop'): raise Parar('a reconciliacao de md5 (9e) terminou em PARAR')
     notes = read_notes(root)
     for k, sha in res.get('raw_sha256', {}).items():
@@ -521,8 +612,8 @@ def reassemble_canary(net, r, md5_expected, rawdir, logdir):
             a = 0
             while a < size:
                 b = min(a + CHUNK, size) - 1
-                body, total = net.range_get(url, a, b); nreq += 1
-                if total is not None and total != size: raise Parar('Content-Range total %s != %d no canario %s' % (total, size, stem))
+                body, total = net.range_get(url, a, b, expected_total=size); nreq += 1
+                if total != size: raise Parar('Content-Range total %s != %d no canario %s' % (total, size, stem))
                 f.write(body); md5.update(body); sh.update(body); got += len(body)
                 lines.append('%s  chunk_%06d_%d-%d' % (hashlib.sha256(body).hexdigest(), nreq - 1, a, b))
                 a = b + 1
@@ -541,30 +632,78 @@ def reassemble_canary(net, r, md5_expected, rawdir, logdir):
     return dict(stem=stem, mode='range', result='ok' if why is None else 'falha', reason=why, md5_expected=md5_expected, md5_obtained=m5, md5_ok=(why is None and m5 == md5_expected),
                 md5=m5, md5_9e=md5_expected, bytes=got, size_listed=size, blocks=nreq, blocks_expected=exp_req, requests=nreq, sha256=sh.hexdigest(), all_206=(why is None), full_get=False), why
 
+def canary_path(root):
+    return os.path.join(root, 'runs', 'blc1', 'canary.json')
+
+def write_json_atomic(path, obj):
+    """escreve em <path>.tmp (fsync) e troca por os.replace: o leitor ve o arquivo antigo OU o novo inteiro, nunca um parcial."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + '.tmp'
+    try:
+        with open(tmp, 'w', encoding='utf-8') as f:
+            json.dump(obj, f, indent=1); f.flush(); os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        try: os.remove(tmp)                      # so o proprio arquivo temporario deste script
+        except OSError: pass
+        raise
+
+def invalidate_canary(root):
+    """Commit 13 (B3): no INICIO do canario, qualquer canary.json anterior e posto de lado por rename atomico (canary.json.invalidado-<UTC>; rename nao usa espaco em disco).
+    Se o rename falhar, tenta sobrescrever no lugar com ok=false; se nem isso der, PARAR (o canario antigo nao pode continuar valendo). Devolve o caminho de lado ou None."""
+    p = canary_path(root)
+    if not os.path.lexists(p): return None
+    base = '%s.invalidado-%s' % (p, utc_z().replace(':', '')); aside = base; n = 1
+    while os.path.lexists(aside): n += 1; aside = '%s-%d' % (base, n)
+    try:
+        os.replace(p, aside); return aside
+    except OSError:
+        try:
+            write_json_atomic(p, dict(ok=False, state='invalidado', utc=utc_z(), reason='canary.json anterior invalidado no inicio de um novo canario (rename falhou)', results=[]))
+            return None
+        except OSError:
+            raise Parar('nao consegui invalidar o canary.json anterior (rename e sobrescrita falharam): nada e lido')
+
 def phase_canary(args, root, net):
-    need_audit_gate(args, root)
-    check_canaries_fixed(load_plan(root))
-    md5s = load_md5(root)
-    plan = [r for r in load_plan(root) if r['role'] in CANARY_ROLES]
-    check_disk(args.rawdir, reduced_dir(args, root))
-    res = dict(utc=utc_z(), route_label=args.route_label, method='range', deviation_id=DEVIATION_ID, chunk=CHUNK, results=[], ok=False)
-    def save():
-        od = os.path.join(root, 'runs', 'blc1'); os.makedirs(od, exist_ok=True)
-        with open(os.path.join(od, 'canary.json'), 'w') as f: json.dump(res, f, indent=1)
-    for r in plan:
-        if r['url'] not in md5s: res['results'].append(dict(stem=stem_of(r), result='falha', reason='sem md5 reconciliado (9e)')); save(); raise Parar('sem md5 reconciliado (9e) para ' + stem_of(r))
-        entry, why = reassemble_canary(net, r, md5s[r['url']], args.rawdir, args.logdir)
-        res['results'].append(entry)
-        if why: save(); raise Parar(why)                                   # canary.json com ok=false: o canario nao vale
-    res['ok'] = True; save()
+    # commit 13 (B3): o canary.json ANTERIOR e invalidado ANTES de qualquer outra coisa (inclusive antes dos portoes); um canary.json ok=false/'in_progress' o substitui; em QUALQUER
+    # excecao (Parar, OSError/disco cheio, Ctrl-C...) o arquivo termina ok=false. So o ultimo save, depois dos dois arquivos conferidos, grava ok=true (e atomico).
+    res = dict(utc=utc_z(), route_label=args.route_label, method='range', deviation_id=DEVIATION_ID, chunk=CHUNK, script_sha256=sha256_file(os.path.abspath(__file__)),
+               state='in_progress', ok=False, results=[])
+    def save(): write_json_atomic(canary_path(root), res)
+    invalidate_canary(root)
+    save()
+    try:
+        need_audit_gate(args, root, strict=True)             # commit 13 (U-2): AUDITADO que cite PREREG + adendo em vigor + ESTE script
+        check_canaries_fixed(load_plan(root))
+        md5s = load_md5(root)
+        plan = [r for r in load_plan(root) if r['role'] in CANARY_ROLES]
+        check_disk(args.rawdir, reduced_dir(args, root))
+        for r in plan:
+            if r['url'] not in md5s:
+                res['results'].append(dict(stem=stem_of(r), result='falha', reason='sem md5 reconciliado (9e)')); raise Parar('sem md5 reconciliado (9e) para ' + stem_of(r))
+            entry, why = reassemble_canary(net, r, md5s[r['url']], args.rawdir, args.logdir)
+            res['results'].append(entry)
+            if why: raise Parar(why)                                       # canary.json com ok=false: o canario nao vale
+        res['ok'] = True; res['state'] = 'completo'; save()
+    except BaseException as ex:
+        res['ok'] = False; res['state'] = 'abortado'
+        res['reason'] = str(ex) if isinstance(ex, Parar) else 'excecao nao prevista: %s' % ex.__class__.__name__
+        try: save()
+        except BaseException: pass          # o canary.json 'in_progress' (ok=false) do inicio, ou o ultimo save (sempre ok=false), continua valendo como invalido
+        raise
     print('canario OK (%s: os 2 arquivos remontados INTEIROS so por Range, todos 206, md5 conferido; sem GET inteiro) em %s; valido por %d h na rota %r. '
           'Copie os arquivos do canario e os logs para a caixa e rode --phase verify la.' % (DEVIATION_ID, res['utc'], CANARY_MAX_AGE_H, args.route_label))
 
 def canary_valid(root, route_label):
-    p = os.path.join(root, 'runs', 'blc1', 'canary.json')
+    p = canary_path(root)
     if not os.path.exists(p): raise Parar('canario (fase 0) nao executado')
-    c = json.load(open(p))
-    if not c.get('ok'): raise Parar('canario falhou')
+    try: c = load_json(p)
+    except ValueError: raise Parar('canary.json ilegivel: repetir o canario')
+    if not isinstance(c, dict) or c.get('ok') is not True: raise Parar('canario falhou ou nao terminou (ok != true; estado %r)' % (c.get('state') if isinstance(c, dict) else None))
+    mine = sha256_file(os.path.abspath(__file__))
+    if c.get('state') != 'completo': raise Parar('canario sem state=completo (%r): repetir' % c.get('state'))
+    if c.get('script_sha256') != mine:
+        raise Parar('canario feito por outro script (script_sha256 %s... != %s... deste script): repetir o canario com o script atual (commit 13)' % (str(c.get('script_sha256'))[:12], mine[:12]))
     rs = c.get('results', [])
     if c.get('method') != 'range' or c.get('deviation_id') != DEVIATION_ID or len(rs) != len(CANARY_ROLES) or \
        not all(x.get('mode') == 'range' and x.get('result') == 'ok' and x.get('md5_ok') is True and x.get('full_get') is False and x.get('md5_expected')
@@ -578,7 +717,7 @@ def canary_valid(root, route_label):
 def reconcile_table(root):
     p = os.path.join(root, 'runs', 'blc1', 'md5_reconcile.json')
     if not os.path.exists(p): raise Parar('reconciliacao de md5 (9e) nao executada: rode --phase md5')
-    res = json.load(open(p, encoding='utf-8'))
+    res = load_json(p)
     if res.get('stop'): raise Parar('a reconciliacao de md5 (9e) terminou em PARAR')
     return {r['stem']: r for r in read_tsv(os.path.join(root, 'runs', 'blc1', 'md5_reconcile.tsv'))}
 
@@ -667,7 +806,7 @@ def phase1(args, root, net):
 def load_phase1(root):
     p = os.path.join(root, 'runs', 'blc1', 'phase1_report.tsv')
     if not os.path.exists(p): raise Parar('fase 1 nao executada')
-    txt = open(p, encoding='utf-8').read()
+    txt = read_text(p)
     if 'parada: nao' not in txt.splitlines()[0]: raise Parar('fase 1 terminou com PARAR')
     return {r['stem']: r for r in read_tsv(p)}
 
@@ -711,7 +850,7 @@ def recheck_header_reference(root):
     return unverifiable
 
 def phase2(args, root, net):
-    need_audit_gate(args, root)
+    need_audit_gate(args, root, strict=True)             # commit 13 (U-2)
     unverifiable = recheck_header_reference(root)
     canary_valid(root, args.route_label)
     p1 = load_phase1(root); plan = load_plan(root)
@@ -729,7 +868,7 @@ def phase2(args, root, net):
         logp = os.path.join(args.logdir, 'raw_buffers_blc1_%s.sha256' % stem)
         done = set()
         if os.path.exists(logp):
-            for l in open(logp, encoding='utf-8'): done.add(l.split()[1]) if len(l.split()) >= 2 else None
+            for l in read_text(logp).splitlines(): done.add(l.split()[1]) if len(l.split()) >= 2 else None
         for fld in p1[stem]['windows(ch_c,lo,first_offset,stride,length)'].split():
             tag, vals = fld.split(':', 1)
             if vals == 'indeterminado_borda': continue
@@ -739,8 +878,8 @@ def phase2(args, root, net):
                 path = os.path.join(args.rawdir, rel)
                 if rel in done and os.path.exists(path): continue
                 off = first + i * stride
-                a, _ = net.range_get(r['url'], off, off + length - 1)
-                b, _ = net.range_get(r['url'], off, off + length - 1)           # segunda leitura, conexao nova (9b.3 c)
+                a, _ = net.range_get(r['url'], off, off + length - 1, expected_total=int(r['expected_size']))
+                b, _ = net.range_get(r['url'], off, off + length - 1, expected_total=int(r['expected_size']))           # segunda leitura, conexao nova (9b.3 c)
                 sa, sb = hashlib.sha256(a).hexdigest(), hashlib.sha256(b).hexdigest()
                 if sa != sb: raise Parar('PARAR 9b.3(c): duas leituras de %s diferem (offset %d)' % (rel, off))
                 os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -756,7 +895,7 @@ def iter_log_entries(logdir, include_chunks=False):
     if not os.path.isdir(logdir): return
     for fn in sorted(os.listdir(logdir)):
         if fn.startswith('raw_buffers_blc1_') and fn.endswith('.sha256'):
-            for l in open(os.path.join(logdir, fn), encoding='utf-8'):
+            for l in read_text(os.path.join(logdir, fn)).splitlines():
                 t = l.split()
                 if len(t) < 2: continue
                 if t[1].startswith('chunk_') and not include_chunks: continue
@@ -848,7 +987,15 @@ def dry_run(args, root):
     for k, (n, b) in sorted(by.items()): print('  fase 2 %-22s %3d arquivos  %.3f GB/passada' % (k, n, b / 1e9))
     print('  fase 2 total: %d arquivos, %.3f GB por passada, %.3f GB com a leitura dupla, %d requisicoes Range' % (len(rows), tot / 1e9, 2 * tot / 1e9, reqs))
     print('  portoes: AUDITADO (Kryptos e Voynich, sha256 do PREREG.md completo): %s' % audit_gate(root)[1])
+    print('  portao ESTRITO de canary e phase2 (commit 13, U-2: AUDITADO que cite juntos o PREREG.md, o %s e ESTE script): %s' % (os.path.basename(ADDENDUM_IN_FORCE), audit_gate_strict(root)[1]))
     print('  registros previos faltando em NOTES.md: %s' % (check_registered(root) or 'nenhum'))
+    hosts = plan_hosts(plan)
+    nhttp = sum(1 for r in plan if r.get('url', '').startswith('http://')); nhttps = sum(1 for r in plan if r.get('url', '').startswith('https://'))
+    print('  URLs do plano: %d http, %d https. %s' % (nhttp, nhttps, 'ATENCAO (U-5): as de dados sao http puro, o TLS NAO protege o caminho; a defesa e o md5 (mesma origem, 9e.6/9f.4) e a leitura dupla das fatias.' if nhttp else 'TLS verificado em todas.'))
+    print('  hosts permitidos (so os do plano fixado; qualquer outro, ou redirecionamento para fora => PARAR): %s' % (', '.join('%s:%d' % h for h in sorted(hosts)) or 'nenhum'))
+    bad = fetch_gate(root, read_notes(root))
+    print('  portao do script (BLC1_FETCH_ATUAL e revogados; commit 13: falha o --dry-run): %s' % ('; '.join(bad) or 'ok'))
+    if bad: raise Parar('--dry-run: o script nao pode rodar (revogado ou diferente do BLC1_FETCH_ATUAL do NOTES): ' + '; '.join(bad))
     print('  disco: minimo livre %d GB nos DOIS discos (commit 12): %s (hoje %.1f GB) e a saida reduzida %s (hoje %.1f GB)' % (MIN_FREE_GB, 'rawdir', _free_of_existing(args.rawdir), 'reduced-dir', _free_of_existing(reduced_dir(args, root))))
 
 def main(argv=None):
@@ -874,7 +1021,7 @@ def main(argv=None):
         if args.dry_run: return dry_run(args, root) or 0
         if not args.phase: ap.error('--phase ou --dry-run')
         if args.phase in ('canary', 'phase2') and not args.route_label: ap.error('--route-label e obrigatorio')
-        net = Net(pause=args.pause)
+        net = Net(pause=args.pause, allowed_hosts=plan_hosts(load_plan(root)))        # commit 13: so os hosts do plano fixado
         {'md5': phase_md5, 'canary': phase_canary, 'phase1': phase1, 'phase2': phase2, 'verify': phase_verify, 'purge': phase_purge}[args.phase](args, root, net)
         return 0
     except Parar as ex:

@@ -1,6 +1,8 @@
 # manifest_last_entry.awk — extrai de data/MANIFEST.sha256 a ULTIMA entrada de cada caminho, no formato do sha256sum.
 # Aceita: "<sha>  <caminho>", "<sha>  <caminho>  # comentario" e "[etiqueta] <sha>  <caminho>".
-# Ignora: linhas vazias, comentarios "# ..." e as linhas "rawchunk ..." (payloads de buffers brutos, nao sao arquivos do repo).
+# Recusa (exit 1, aviso em stderr): linhas nao reconhecidas e linhas com CR. Ignora: linhas vazias, comentarios "# ..." e as linhas "rawchunk ..." (payloads de buffers brutos, nao sao arquivos do repo).
+# commit 13 (T-3 a da reauditoria da Kryptos ao commit 11): linha com CR (CRLF) e recusada em voz alta; antes virava o caminho 'x\r', que o `sha256sum -c --ignore-missing` descartava em silencio.
+/\r/ { print "LINHA COM CR " NR ": o MANIFEST e LF puro" > "/dev/stderr"; bad = 1; next }
 /^[[:space:]]*$/ { next }
 /^#/ { next }
 {

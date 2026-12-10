@@ -47,6 +47,10 @@ Commit 11 (decisoes da SETI sobre as notas S-1 a S-4; NOTES, secao Commit 11):
   S-3 integracao quase constante (desvio <= 1e-6 x mediana dos desvios dos arquivos do ON) tambem PARA POR ARQUIVO em validate_inputs  -> check_file_stds()
   S-4 diagnostico R-2: distancia ate a borda da banda publicada de BLC1 alem da distancia ate a borda da mascara (banda +-100 Hz)     -> shifted_blc1_hits()
 
+Commit 13 (portao do script de leitura; NOTES, secao Commit 13):
+  o portao do adaptador passa a recusar um src/blc1_fetch.py REVOGADO ou diferente da ultima linha BLC1_FETCH_ATUAL do NOTES (antes bastava o sha estar
+        registrado em qualquer lugar do NOTES, e o da65decc... revogado passava)                                         -> check_gate() (usa blc1_fetch.fetch_gate)
+
 Saidas (deterministicas; sem horario, sem caminho absoluto): <outdir>/cse_real_results.json, <outdir>/cse_real_cases.tsv e
 <outdir>/cse_real_outputs.sha256. As opcoes do operador vao, com horario UTC, para <outdir>/cse_real_operator_options.log (so acrescimo).
 Os .fil com injecao (derivados de dado bruto) ficam numa pasta de trabalho apagada no fim (9b.4: dado bruto nao e redistribuido).
@@ -61,7 +65,7 @@ ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 import cse_offcompleteness as C                                                    # noqa: E402  (funcoes e constantes do CSE, sem mudanca)
 from blc1_fetch import (Parar, build_sigproc, compare_header, audit_gate, read_notes, read_tsv,   # noqa: E402
-                        stem_of, parse_windows, sha256_file)
+                        stem_of, parse_windows, sha256_file, fetch_gate)
 
 SCRIPT = 'src/cse_realdata_adapter.py'
 WIN_TAG = 'W1'                                   # janela principal de 65 536 canais centrada em 982,0026 MHz (Adendo 9 item 3)
@@ -96,6 +100,7 @@ REVOKED_ADAPTER_SHA256 = {
     '7f222ded093d0a8e45ca3f9831944ee2771c7a21332a2abe1032baf9fbbc2833': 'commit 8',
     '5bec605e8e5c99fce145cf27c42f13e37fff3f93b530449293172de9f36bc46e': 'commit 9',
     '917afcaeba19029fcee17209dfb00b33f997c8e4f871e3272579531c54f2c33c': 'commit 10',
+    'c2685921fbdea3d430fc19b900ad2bc6af1d6a142e33cf61676f9d5c07f37df3': 'commits 11 e 12: superseded by commit 13 (o portao passa a recusar blc1_fetch.py revogado)',
 }
 ZERO_VAR_REL = 1e-6                              # R-5: desvio da integracao <= 1e-6 x mediana dos desvios das outras => PARAR
 SHIFT_RANGE_HZ = 500.0                           # R-2: distancia maxima (Hz) da borda da mascara de BLC1 para listar um hit deslocado
@@ -160,6 +165,12 @@ def check_gate(root, extra_paths):
         s = sha256_file(p); shas[rel] = s
         if rel == SCRIPT: adapter_gate(root, s); continue                                # S-1: sha atual, nao "qualquer um registrado"
         if s not in notes: falta.append(rel + ' (sha256 nao registrado em NOTES.md)')
+        if rel == 'src/blc1_fetch.py':
+            # commit 13: antes qualquer blc1_fetch.py com sha registrado em QUALQUER lugar do NOTES passava (inclusive o da65decc... revogado). Agora vale o mesmo portao do
+            # proprio script: o sha da copia em <root>/src e o do modulo importado tem de ser o da ULTIMA linha BLC1_FETCH_ATUAL e nao podem estar revogados
+            # (BLC1_FETCH_REVOGADO do NOTES + lista do codigo do blc1_fetch).
+            bad = fetch_gate(root, notes)
+            if bad: raise Parar('blc1_fetch.py recusado pelo portao do script (commit 13): ' + '; '.join(bad))
     if falta: raise Parar('registro previo ausente: ' + '; '.join(falta))
     return shas
 

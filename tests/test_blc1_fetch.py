@@ -1,9 +1,19 @@
 #!/usr/bin/env python3
 """Testes de src/blc1_fetch.py com dados SINTETICOS (arquivos .fil falsos, semente 20261209) e um servidor http local em loopback. Nenhum dado de BLC1."""
-import datetime, hashlib, http.server, json, os, random, re, shutil, ssl, sys, tempfile, threading, unittest
+import datetime, errno, gc, hashlib, http.client, http.server, json, os, random, re, shutil, ssl, subprocess, sys, tempfile, threading, unittest, warnings
 from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, os.path.join(HERE, '..', 'src'))
 import blc1_fetch as B
+
+def rd(p, mode='r'):
+    with open(p, mode, **({} if 'b' in mode else dict(encoding='utf-8'))) as f: return f.read()
+def wr(p, data, mode=None):
+    mode = mode or ('wb' if isinstance(data, bytes) else 'w')
+    with open(p, mode, **({} if 'b' in mode else dict(encoding='utf-8'))) as f: f.write(data)
+def jl(p):
+    with open(p, encoding='utf-8') as f: return json.load(f)
+def jd(obj, p):
+    with open(p, 'w', encoding='utf-8') as f: json.dump(obj, f)
 
 SEED = 20261209
 NCH = 1 << 17                      # canais sinteticos (o real tem 2^25)
@@ -24,12 +34,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
     files = {}; mode = {'bad_content_range': False, 'range': True, 'tamper_range': False, 'flaky_second': False, 'tamper_get': False, 'lie_cl': 0, 'ignore_range_for': None}; hits = {}
     def log_message(self, *a): pass
     def do_HEAD(self):
+        if self.path.startswith('/redir'):
+            self.send_response(302); self.send_header('Location', ('http://%s/x' % self.headers['Host']) if self.path.startswith('/redir_same') else 'http://example.invalid/x'); self.end_headers(); return
         f = self.files.get(self.path)
         if f is None: self.send_response(404); self.end_headers(); return
         self.send_response(200); self.send_header('Content-Length', str(len(f))); self.send_header('Accept-Ranges', 'bytes'); self.end_headers()
     def do_GET(self):
         if self.path.startswith('/redir'):
-            self.send_response(302); self.send_header('Location', 'http://example.invalid/x'); self.end_headers(); return
+            self.send_response(302); self.send_header('Location', ('http://%s/x' % self.headers['Host']) if self.path.startswith('/redir_same') else 'http://example.invalid/x'); self.end_headers(); return
         if self.path.startswith('/md5'):
             body = json.dumps(self.files['__md5__']).encode(); self.send_response(200); self.send_header('Content-Length', str(len(body))); self.end_headers(); self.wfile.write(body); return
         f = self.files.get(self.path)
@@ -54,12 +66,15 @@ class _Base(unittest.TestCase):
         threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
     @classmethod
     def tearDownClass(cls):
-        cls.srv.shutdown(); B.CANARY_FIXED.clear(); B.CANARY_FIXED.update(cls._saved_canary)
+        cls.srv.shutdown(); cls.srv.server_close(); B.CANARY_FIXED.clear(); B.CANARY_FIXED.update(cls._saved_canary)
 
     def setUp(self):
+        # commit 13 (B5): nenhum teste (nem o script) pode deixar arquivo/socket aberto: os ResourceWarning sao gravados e conferidos no tearDown
+        self._wctx = warnings.catch_warnings(record=True); self._wlog = self._wctx.__enter__(); warnings.simplefilter('always', ResourceWarning)
         self.tmp = tempfile.mkdtemp(); self.root = self.tmp
-        for d in ('data/blc1', 'src', 'runs/blc1'): os.makedirs(os.path.join(self.root, d))
+        for d in ('data/blc1', 'src', 'runs/blc1', 'prereg_addenda'): os.makedirs(os.path.join(self.root, d))
         shutil.copy(os.path.join(HERE, '..', 'src', 'blc1_fetch.py'), os.path.join(self.root, 'src'))
+        shutil.copy(os.path.join(HERE, '..', B.ADDENDUM_IN_FORCE), os.path.join(self.root, 'prereg_addenda'))
         rng = random.Random(SEED); base = 'http://127.0.0.1:%d' % self.port
         Handler.files = {}; Handler.hits = {}; Handler.mode.update(range=True, tamper_range=False, flaky_second=False, tamper_get=False, lie_cl=0, ignore_range_for=None)
         self.plan = []; self.ref = []; md5 = []
@@ -83,21 +98,33 @@ class _Base(unittest.TestCase):
         with open(os.path.join(self.root, 'data/blc1/FILES_BLC1.tsv'), 'w') as f:
             f.write('date_utc\ttime_utc\ttarget\tsize_bytes\tn_integrations\tdur_s\tapi_id\tmd5_api\n')
             for p, m in zip(self.plan, md5): f.write('%s\t%s\t%s\t%s\t1\t1\t1\t%s\n' % (p['utc_start'][:10], p['utc_start'][11:19], p['target'], p['expected_size'], m['md5sum']))
-        open(os.path.join(self.root, 'PREREG.md'), 'w').write('prereg sintetico\n')
+        wr(os.path.join(self.root, 'PREREG.md'), 'prereg sintetico\n')
         self.rawdir = os.path.join(self.root, 'raw'); self.logdir = os.path.join(self.root, 'data')
         self.md5s = md5
-    def tearDown(self): shutil.rmtree(self.tmp)
+    def tearDown(self):
+        gc.collect(); self._wctx.__exit__(None, None, None); shutil.rmtree(self.tmp)
+        rw = ['%s:%s %s' % (os.path.basename(w.filename), w.lineno, w.message) for w in self._wlog if issubclass(w.category, ResourceWarning)]
+        self.assertEqual(rw, [], 'ResourceWarning (arquivo/socket nao fechado)')
+    def net(self, **kw):
+        """cliente com a lista de hosts permitidos do plano sintetico (commit 13: sem lista, nenhuma conexao)."""
+        kw.setdefault('pause', 0); kw.setdefault('allowed_hosts', B.plan_hosts(self.plan)); return B.Net(**kw)
 
     def notes(self, *lines):
         base = ['reg %s' % B.sha256_file(os.path.join(self.root, p)) for p in ('data/blc1/header_reference.tsv', 'data/blc1/blc1_fetch_plan.tsv', 'src/blc1_fetch.py')]
         for label in ('mac', 'box'):
             q = os.path.join(self.root, 'data/blc1/md5_9e', label, 'query_blc03.json')
-            if os.path.exists(q): base.append('reg ' + hashlib.sha256(open(q, 'rb').read()).hexdigest())
+            if os.path.exists(q): base.append('reg ' + hashlib.sha256(rd(q, 'rb')).hexdigest())
         base.append('%s: sha256=%s' % (B.FETCH_CURRENT_TAG, B.sha256_file(B.__file__)))      # commit 12: o portao so aceita o sha ATUAL do script
-        open(os.path.join(self.root, 'NOTES.md'), 'w').write('\n'.join(base + list(lines)) + '\n')
+        wr(os.path.join(self.root, 'NOTES.md'), '\n'.join(base + list(lines)) + '\n')
     def run_cli(self, *a):
         return B.main(['--root', self.root, '--rawdir', self.rawdir, '--logdir', self.logdir] + list(a))
-    def audit_lines(self):
+    def audit_lines(self, script=None, addendum=None):
+        """linhas AUDITADO no formato ESTRITO do commit 13 (U-2): PREREG + adendo em vigor + sha do script (padrao: o script em execucao)."""
+        pre = B.sha256_file(os.path.join(self.root, 'PREREG.md')); add = addendum or B.sha256_file(os.path.join(self.root, B.ADDENDUM_IN_FORCE)); me = script or B.sha256_file(B.__file__)
+        tail = ', ADENDO_9f sha256 %s, src/blc1_fetch.py sha256 %s' % (add, me)
+        return ['- 21:30:00 AUDITADO: Elyra Kryptos, 2026-12-09 21:30 PT, PREREG.md sha256 ' + pre + tail, '- 21:31:00 AUDITADO: Elyra Voynich, 2026-12-09 21:31 PT, PREREG.md sha256 ' + pre + tail]
+    def audit_lines_9e(self):
+        """o formato antigo (so o sha do PREREG.md, como as linhas do 9e): abre o portao do 9d.7 mas NAO o estrito."""
         pre = B.sha256_file(os.path.join(self.root, 'PREREG.md'))
         return ['- 21:30:00 AUDITADO: Elyra Kryptos, 2026-12-09 21:30 PT, PREREG.md sha256 ' + pre, '- 21:31:00 AUDITADO: Elyra Voynich, 2026-12-09 21:31 PT, PREREG.md sha256 ' + pre]
 
@@ -112,7 +139,7 @@ class _Base(unittest.TestCase):
                 e = dict(url=p_['url'], md5sum=m['md5sum'], size=int(p_['expected_size']))
                 if label == 'box' and box_md5 and p_['url'] in box_md5: e['md5sum'] = box_md5[p_['url']]
                 data.append(e)
-            json.dump(dict(data=data), open(os.path.join(d, 'query_blc03.json'), 'w'))
+            jd(dict(data=data), os.path.join(d, 'query_blc03.json'))
         if commit2 is not None:
             with open(os.path.join(self.root, 'data/blc1/FILES_BLC1.tsv'), 'w') as f:
                 f.write('date_utc\ttime_utc\ttarget\tsize_bytes\tn_integrations\tdur_s\tapi_id\tmd5_api\n')
@@ -142,13 +169,14 @@ class T(_Base):
         ok, why = B.audit_gate(self.root); self.assertFalse(ok)
         self.notes(self.audit_lines()[0]); self.assertFalse(B.audit_gate(self.root)[0])
         self.notes(*self.audit_lines()); self.assertTrue(B.audit_gate(self.root)[0])
-        open(os.path.join(self.root, 'PREREG.md'), 'a').write('mais texto (9e)\n')      # PREREG mudou: os registros antigos nao valem mais
+        wr(os.path.join(self.root, 'PREREG.md'), 'mais texto (9e)\n', 'a')      # PREREG mudou: os registros antigos nao valem mais
         self.assertFalse(B.audit_gate(self.root)[0])
     def test_spectral_needs_flag_and_gate(self):
         self.notes(*self.audit_lines())
         self.assertEqual(self.run_cli('--phase', 'canary', '--route-label', 'r'), 3)          # sem --audited
         self.notes(); self.assertEqual(self.run_cli('--phase', 'canary', '--route-label', 'r', '--audited'), 3)   # sem AUDITADO
     def test_dry_run_no_network_no_write(self):
+        self.notes()                                                          # commit 13: o --dry-run so passa com o portao do script em ordem (NOTES com BLC1_FETCH_ATUAL)
         before = sorted(os.listdir(self.root)); self.assertEqual(self.run_cli('--dry-run'), 0); self.assertEqual(sorted(os.listdir(self.root)), before)
 
     # ----- md5 (Adendo 9e): reconciliacao offline
@@ -178,18 +206,18 @@ class T(_Base):
     def test_phase1_canary_phase2(self):
         self.pipeline_ready()
         self.assertEqual(self.run_cli('--phase', 'phase1', '--audited'), 0)
-        rep = open(os.path.join(self.root, 'runs/blc1/phase1_report.tsv')).read(); self.assertIn('parada: nao', rep); self.assertIn('W1:65536,32768,', rep)
+        rep = rd(os.path.join(self.root, 'runs/blc1/phase1_report.tsv')); self.assertIn('parada: nao', rep); self.assertIn('W1:65536,32768,', rep)
         self.assertEqual(self.run_cli('--phase', 'phase2', '--route-label', 'rota-a', '--audited'), 3)       # sem canario
         self.assertEqual(self.run_cli('--phase', 'canary', '--route-label', 'rota-a', '--audited'), 0)
-        c = json.load(open(os.path.join(self.root, 'runs/blc1/canary.json'))); self.assertTrue(c['ok'])
+        c = jl(os.path.join(self.root, 'runs/blc1/canary.json')); self.assertTrue(c['ok'])
         rr = [x for x in c['results'] if x['mode'] == 'range'][0]; self.assertEqual(rr['requests'], -(-rr['bytes'] // B.CHUNK))
         self.assertEqual(self.run_cli('--phase', 'phase2', '--route-label', 'outra-rota', '--audited'), 3)   # rota diferente
         self.assertEqual(self.run_cli('--phase', 'phase2', '--route-label', 'rota-a', '--audited'), 0)
         logs = [f for f in os.listdir(self.logdir) if f.startswith('raw_buffers_blc1_blc03_PROXCEN')]; self.assertTrue(logs)
         self.assertEqual(self.run_cli('--phase', 'verify'), 0)
         some = [os.path.join(dp, f) for dp, _, fs in os.walk(self.rawdir) for f in fs if f.startswith('int_')][0]
-        open(some, 'ab').write(b'x'); self.assertEqual(self.run_cli('--phase', 'verify'), 3)               # corrupcao na transferencia
-        open(some, 'wb').close()
+        wr(some, b'x', 'ab'); self.assertEqual(self.run_cli('--phase', 'verify'), 3)               # corrupcao na transferencia
+        wr(some, b'')
         self.assertEqual(self.run_cli('--phase', 'purge'), 3)                                              # sem --reduction-done
         nlogs = len(os.listdir(self.logdir)); self.assertEqual(self.run_cli('--phase', 'purge', '--reduction-done'), 0)
         self.assertEqual(len(os.listdir(self.logdir)), nlogs)                                              # logs preservados
@@ -197,23 +225,23 @@ class T(_Base):
     def test_canary_stale(self):
         self.pipeline_ready(); self.assertEqual(self.run_cli('--phase', 'phase1', '--audited'), 0)
         self.assertEqual(self.run_cli('--phase', 'canary', '--route-label', 'r', '--audited'), 0)
-        p = os.path.join(self.root, 'runs/blc1/canary.json'); c = json.load(open(p)); c['utc'] = '2026-12-01T00:00:00+00:00'; json.dump(c, open(p, 'w'))
+        p = os.path.join(self.root, 'runs/blc1/canary.json'); c = jl(p); c['utc'] = '2026-12-01T00:00:00+00:00'; jd(c, p)
         self.assertEqual(self.run_cli('--phase', 'phase2', '--route-label', 'r', '--audited'), 3)
     def test_canary_tampered_range_stops(self):
         self.pipeline_ready(); Handler.mode['tamper_range'] = True
         self.assertEqual(self.run_cli('--phase', 'canary', '--route-label', 'r', '--audited'), 3)
-        c = json.load(open(os.path.join(self.root, 'runs/blc1/canary.json'))); self.assertFalse(c['ok'])
+        c = jl(os.path.join(self.root, 'runs/blc1/canary.json')); self.assertFalse(c['ok'])
     def test_no_range_support_stops(self):
         self.pipeline_ready(); Handler.mode['range'] = False
         self.assertEqual(self.run_cli('--phase', 'phase1', '--audited'), 3)
-        self.assertIn('parada:', open(os.path.join(self.root, 'runs/blc1/phase1_report.tsv')).readline())
+        self.assertIn('parada:', rd(os.path.join(self.root, 'runs/blc1/phase1_report.tsv')).splitlines()[0])
     def test_phase1_header_mismatch_stops(self):
         self.pipeline_ready()
-        ref = os.path.join(self.root, 'data/blc1/header_reference.tsv'); t = open(ref).read().replace('\t32\t1\t3.8147', '\t16\t1\t3.8147', 1); open(ref, 'w').write(t)
+        ref = os.path.join(self.root, 'data/blc1/header_reference.tsv'); t = rd(ref).replace('\t32\t1\t3.8147', '\t16\t1\t3.8147', 1); wr(ref, t)
         self.notes(*self.audit_lines())
         self.assertEqual(self.run_cli('--phase', 'phase1', '--audited'), 3)
     def test_unregistered_files_stop_phase1(self):
-        self.write_sources(); self.assertEqual(self.run_cli('--phase', 'md5'), 0); open(os.path.join(self.root, 'NOTES.md'), 'w').write('nada registrado\n')
+        self.write_sources(); self.assertEqual(self.run_cli('--phase', 'md5'), 0); wr(os.path.join(self.root, 'NOTES.md'), 'nada registrado\n')
         self.assertEqual(self.run_cli('--phase', 'phase1', '--audited'), 3)
         self.assertEqual(self.run_cli('--phase', 'phase1'), 3)                                              # 9e.5: sem --audited
         self.notes(*self.audit_lines()[:1]); self.assertEqual(self.run_cli('--phase', 'phase1', '--audited'), 3)   # so uma auditora
@@ -263,7 +291,7 @@ class TComp(_Base):
                 if nomd5: e['md5sum'] = ''
                 if diverge and label == 'box': e['md5sum'] = '2' * 32
                 data.append(e)
-            json.dump(dict(data=data), open(os.path.join(d, 'query_blc01.json'), 'w'))
+            jd(dict(data=data), os.path.join(d, 'query_blc01.json'))
 
     def test_companion_two_sources_ok_and_conditional_off_pending(self):
         self.write_sources(); self.write_comp_sources(include_off=False)
@@ -299,7 +327,7 @@ class T9e(_Base):
         """commit 12 (Adendo 9f): os dois canarios sao remontados INTEIROS por Range e o md5 confere; canary.json com method=range e o id do adendo."""
         self.pipeline_ready()
         self.assertEqual(self.run_cli('--phase', 'canary', '--route-label', 'r', '--audited'), 0)
-        c = json.load(open(os.path.join(self.root, 'runs/blc1/canary.json')))
+        c = jl(os.path.join(self.root, 'runs/blc1/canary.json'))
         self.assertTrue(c['ok']); self.assertEqual((c['method'], c['deviation_id']), ('range', B.DEVIATION_ID))
 
     def test_q4_range_200_body_not_read(self):
@@ -309,7 +337,7 @@ class T9e(_Base):
         path = url.split('127.0.0.1:%d' % self.port)[1]
         Handler.mode['ignore_range_for'] = path
         full = len(Handler.files[path]); self.assertGreater(full, 4096)
-        net = B.Net(pause=0)
+        net = self.net()
         with self.assertRaises(B.Parar) as cm:
             net.range_get(url, 0, 4095)
         self.assertIn('corpo NAO lido', str(cm.exception))
@@ -317,7 +345,7 @@ class T9e(_Base):
 
     def test_q4_range_body_longer_than_requested_stops(self):
         url = [p for p in self.plan if p['role'] == 'cadenceA'][0]['url']
-        net = B.Net(pause=0)
+        net = self.net()
         body, total = net.range_get(url, 0, 4095)               # 206 correto
         self.assertEqual(len(body), 4096)
         Handler.mode['bad_content_range'] = True
@@ -337,7 +365,7 @@ class T9e(_Base):
         plan = B.load_plan(self.root)
         B.check_canaries_fixed(plan)
         p = os.path.join(self.root, 'data/blc1/blc1_fetch_plan.tsv')
-        txt = open(p).read().replace('\t822710\t', '\t999999\t'); open(p, 'w').write(txt)
+        txt = rd(p).replace('\t822710\t', '\t999999\t'); wr(p, txt)
         with self.assertRaises(B.Parar): B.check_canaries_fixed(B.load_plan(self.root))
 
     def test_verify_missing_listed_file_stops(self):
@@ -353,12 +381,13 @@ class T9e(_Base):
         self.assertEqual(self.run_cli('--phase', 'verify'), 0)
         logs = [os.path.join(self.logdir, f) for f in os.listdir(self.logdir) if 'canary' in f and 'J1644' in f]
         self.assertTrue(logs)
-        lines = open(logs[0]).read().splitlines()
+        lines = rd(logs[0]).splitlines()
         idx = [i for i, l in enumerate(lines) if 'chunk_' in l][0]
-        t_ = lines[idx].split(); t_[0] = '0' * 64; lines[idx] = '  '.join(t_); open(logs[0], 'w').write('\n'.join(lines) + '\n')
+        t_ = lines[idx].split(); t_[0] = '0' * 64; lines[idx] = '  '.join(t_); wr(logs[0], '\n'.join(lines) + '\n')
         self.assertEqual(self.run_cli('--phase', 'verify'), 3)                       # sha por requisicao diverge
 
     def test_operator_options_q5(self):
+        self.notes()
         self.assertEqual(self.run_cli('--dry-run', '--only', 'nao_existe'), 3)
         self.assertEqual(self.run_cli('--dry-run', '--only', 'cadenceA'), 0)
         self.assertEqual(self.run_cli('--dry-run', '--route-label', 'rota com espaco'), 3)
@@ -367,7 +396,7 @@ class T9e(_Base):
         extra = []
         for label in ('mac', 'box'):
             q = os.path.join(self.root, 'data/blc1/md5_9e', label, 'query_blc03.json')
-            extra.append('raw ' + hashlib.sha256(open(q, 'rb').read()).hexdigest())
+            extra.append('raw ' + hashlib.sha256(rd(q, 'rb')).hexdigest())
         self.notes(*self.audit_lines(), *extra)
 
     def test_q1_header_reference_agrees(self):
@@ -377,22 +406,22 @@ class T9e(_Base):
     def test_q1_header_reference_size_diverges_stops(self):
         self.pipeline_ready()
         for label in ('mac', 'box'):
-            q = os.path.join(self.root, 'data/blc1/md5_9e', label, 'query_blc03.json'); js = json.load(open(q))
+            q = os.path.join(self.root, 'data/blc1/md5_9e', label, 'query_blc03.json'); js = jl(q)
             for e in js['data']: e['size'] = int(e['size']) + 4
-            json.dump(js, open(q, 'w'))
+            jd(js, q)
         self._register_raw()
         with self.assertRaises(B.Parar): B.recheck_header_reference(self.root)
 
     def test_q1_raw_sha_not_registered_stops(self):
         self.pipeline_ready()
-        open(os.path.join(self.root, 'NOTES.md'), 'w').write('\n'.join(self.audit_lines()) + '\n')   # sem os shas das respostas brutas
+        wr(os.path.join(self.root, 'NOTES.md'), '\n'.join(self.audit_lines()) + '\n')   # sem os shas das respostas brutas
         with self.assertRaises(B.Parar): B.recheck_header_reference(self.root)
 
     def test_q1_missing_row_unverifiable(self):
         self.pipeline_ready()
         for label in ('mac', 'box'):
-            q = os.path.join(self.root, 'data/blc1/md5_9e', label, 'query_blc03.json'); js = json.load(open(q))
-            js['data'] = js['data'][1:]; json.dump(js, open(q, 'w'))
+            q = os.path.join(self.root, 'data/blc1/md5_9e', label, 'query_blc03.json'); js = jl(q)
+            js['data'] = js['data'][1:]; jd(js, q)
         self._register_raw()
         un = B.recheck_header_reference(self.root)
         self.assertEqual(len(un), 1)
@@ -400,23 +429,23 @@ class T9e(_Base):
     def test_operator_flags_reach_integrity_log(self):
         """Decisoes pos-auditoria do commit 4 (f): a linha 'opcoes do operador' (phase, --only, --limit-files, --route-label, marca EXPLORATORIA)
         vai tambem para o log de integridade so de acrescimo <logdir>/blc1_operator_options.log; --dry-run nao escreve."""
-        logp = os.path.join(self.logdir, B.OPERATOR_LOG)
+        self.notes(); logp = os.path.join(self.logdir, B.OPERATOR_LOG)
         self.assertFalse(B.OPERATOR_LOG.startswith('raw_buffers_blc1_'))          # verify/purge nao leem este log
         self.assertEqual(self.run_cli('--dry-run', '--only', 'cadenceA'), 0)
         self.assertFalse(os.path.exists(logp))                                   # dry-run: nenhum arquivo escrito
         self.run_cli('--phase', 'md5')                                           # offline; resultado (PARAR ou nao) nao importa aqui
         self.assertTrue(os.path.exists(logp))
-        l1 = open(logp, encoding='utf-8').read().splitlines(); self.assertEqual(len(l1), 1)
+        l1 = rd(logp).splitlines(); self.assertEqual(len(l1), 1)
         self.assertIn('opcoes do operador: phase=md5 only=todos limit_files=sem limite route_label=', l1[0])
         self.assertNotIn('EXPLORATORIA', l1[0])
         self.run_cli('--phase', 'md5', '--only', 'cadenceA', '--limit-files', '1', '--route-label', 'rota-teste')
-        l2 = open(logp, encoding='utf-8').read().splitlines()
+        l2 = rd(logp).splitlines()
         self.assertEqual(len(l2), 2); self.assertEqual(l2[0], l1[0])               # so acrescimo: a linha anterior fica intacta
         self.assertIn("phase=md5 only=cadenceA limit_files=1 route_label='rota-teste'", l2[1])
         self.assertIn('EXECUCAO EXPLORATORIA', l2[1])
         self.assertRegex(l2[1], r'^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z  opcoes do operador: ')
         self.assertEqual(self.run_cli('--phase', 'md5', '--only', 'nao_existe'), 3)   # opcao invalida: PARAR antes, nada acrescentado
-        self.assertEqual(len(open(logp, encoding='utf-8').read().splitlines()), 2)
+        self.assertEqual(len(rd(logp).splitlines()), 2)
 
 # ---------------------------------------------------------------- commit 12: camada HTTP SIMULADA (nenhum socket), canario so por Range, falha fechada
 class FakeResp(object):
@@ -458,7 +487,7 @@ class FakeServer(object):
         if self.bad_cr == 'end': eb += 1
         elif self.bad_cr == 'total': tot += 1
         elif self.bad_cr == 'start': ea += 1
-        h = {'Content-Range': 'bytes %d-%d/%d' % (ea, eb, tot)}
+        h = {'Content-Range': ('bytes %d-%d/*' % (ea, eb)) if self.bad_cr == 'star' else 'bytes %d-%d/%d' % (ea, eb, tot)}      # 'star': total desconhecido (U-1)
         if self.overlong: return FakeResp(self, 206, h, bytes(body) + b'\0' * (1 << 20))
         h['Content-Length'] = str(len(body) + self.lie_cl); return FakeResp(self, 206, h, bytes(body))
 
@@ -475,7 +504,7 @@ class T12(_Base):
     def _canary_url(self, role): return [p for p in self.plan if p['role'] == role][0]['url']
 
     def test_no_get_without_range_and_head_only(self):
-        url = self.plan[2]['url']; net = B.Net(pause=0)
+        url = self.plan[2]['url']; net = self.net()
         self.assertFalse(hasattr(B.Net, 'stream_get'))
         def boom(*a, **k): raise AssertionError('abriu conexao')
         with mock.patch.object(B.Net, '_conn', boom):
@@ -483,7 +512,7 @@ class T12(_Base):
                 with self.assertRaises(B.Parar, msg=str(args)): net.request(*args)
             for a, b in ((0, B.MAX_RANGE_BYTES), (5, 4), (-1, 10)):
                 with self.assertRaises(B.Parar, msg=str((a, b))): net.range_get(url, a, b)       # faixa grande demais ou invalida: PARAR antes de conectar
-        src = open(B.__file__, encoding='utf-8').read()
+        src = rd(B.__file__)
         for bad in ('urlopen', 'stream_get', 'urlretrieve'): self.assertNotIn(bad, src)
         gets = [l for l in src.splitlines() if ".request('GET'" in l]                              # o unico GET do script leva Range no proprio cabecalho
         self.assertEqual(len(gets), 1); self.assertIn("'Range'", gets[0])
@@ -508,7 +537,7 @@ class T12(_Base):
         """Adendo 9f: os DOIS canarios remontados INTEIROS so por Range (blocos contiguos de 262144 B, todos 206); md5 do remontado = md5 esperado; canary.json completo."""
         srv = FakeServer(); self.pipeline_ready()
         with self.patched(srv): self.assertEqual(self.run_cli('--phase', 'canary', '--route-label', 'rota-x', '--audited'), 0)
-        c = json.load(open(os.path.join(self.root, 'runs/blc1/canary.json')))
+        c = jl(os.path.join(self.root, 'runs/blc1/canary.json'))
         self.assertEqual((c['ok'], c['method'], c['deviation_id'], c['route_label']), (True, 'range', B.DEVIATION_ID, 'rota-x')); self.assertIn('utc', c); self.assertEqual(len(c['results']), 2)
         for role in ('canario_GET_inteiro', 'canario_Range'):
             path = self.url_path(role); data = Handler.files[path]; e = [x for x in c['results'] if x['stem'] in path][0]
@@ -518,14 +547,14 @@ class T12(_Base):
             reqs = [tuple(int(x) for x in h['Range'].split('=')[1].split('-')) for m, p_, h in srv.calls if m == 'GET' and p_ == path]
             self.assertEqual(reqs[0][0], 0); self.assertEqual(reqs[-1][1], len(data) - 1); self.assertEqual(len(reqs), e['blocks'])
             self.assertTrue(all(reqs[i + 1][0] == reqs[i][1] + 1 and reqs[i][1] - reqs[i][0] + 1 == B.CHUNK for i in range(len(reqs) - 1)))      # contiguos, ascendentes, 262144 B
-            fil = os.path.join(self.rawdir, 'canary', path.rsplit('/', 1)[1][:-4] + '.fil'); self.assertEqual(hashlib.md5(open(fil, 'rb').read()).hexdigest(), e['md5_expected'])
+            fil = os.path.join(self.rawdir, 'canary', path.rsplit('/', 1)[1][:-4] + '.fil'); self.assertEqual(hashlib.md5(rd(fil, 'rb')).hexdigest(), e['md5_expected'])
         self.assertFalse([f for f in self.canary_leftovers() if f.endswith('.partial')])
         self.assertEqual(self.run_cli('--phase', 'verify'), 0)
 
     def test_canary_md5_mismatch_fails_closed(self):
         self.pipeline_ready(); path = self.url_path('canario_GET_inteiro'); srv = FakeServer(tamper=[path])       # bytes trocados de forma consistente: so o md5 pega
         with self.patched(srv): self.assertEqual(self.run_cli('--phase', 'canary', '--route-label', 'r', '--audited'), 3)
-        c = json.load(open(os.path.join(self.root, 'runs/blc1/canary.json'))); e = c['results'][0]
+        c = jl(os.path.join(self.root, 'runs/blc1/canary.json')); e = c['results'][0]
         self.assertFalse(c['ok']); self.assertEqual((e['result'], e['md5_ok'], e['full_get']), ('falha', False, False)); self.assertEqual(e['md5_expected'], self.md5_of('canario_GET_inteiro'))
         self.assertNotEqual(e['md5_obtained'], e['md5_expected']); self.assertIn('md5', e['reason']); self.assertEqual(len(c['results']), 1)    # o 2o arquivo nem e lido
         self.assertEqual(self.canary_leftovers(), []); self.assertEqual(self.canary_logs(), [])                    # nada de .fil, nem parcial, nem linha de log
@@ -539,12 +568,12 @@ class T12(_Base):
             with self.patched(srv): self.assertEqual(self.run_cli('--phase', 'canary', '--route-label', 'r', '--audited'), 3)
             self.assertEqual(srv.body_bytes_read, sum(B.CHUNK for _ in range(1)) if 'ignore_after' in kw else 0)      # so os blocos 206 anteriores; o 200 tem 0 byte lido
             self.assertEqual(self.canary_leftovers(), []); self.assertEqual(self.raw_bytes(), 0); self.assertEqual(self.canary_logs(), [])
-            c = json.load(open(os.path.join(self.root, 'runs/blc1/canary.json'))); self.assertFalse(c['ok']); self.assertEqual(c['results'][0]['result'], 'falha')
+            c = jl(os.path.join(self.root, 'runs/blc1/canary.json')); self.assertFalse(c['ok']); self.assertEqual(c['results'][0]['result'], 'falha')
             self.assertIn('status 200', c['results'][0]['reason'])
         srv = FakeServer(ignore_range=[self.url_path('canario_Range')])                                              # 200 so no 2o arquivo: o 1o ficou, o 2o nao
         with self.patched(srv): self.assertEqual(self.run_cli('--phase', 'canary', '--route-label', 'r', '--audited'), 3)
         self.assertEqual(len(self.canary_leftovers()), 1); self.assertFalse([f for f in self.canary_leftovers() if 'J1644' in f])
-        self.assertFalse(json.load(open(os.path.join(self.root, 'runs/blc1/canary.json')))['ok'])
+        self.assertFalse(jl(os.path.join(self.root, 'runs/blc1/canary.json'))['ok'])
 
     def test_canary_wrong_content_range_or_size_stops(self):
         self.pipeline_ready()
@@ -552,26 +581,26 @@ class T12(_Base):
                          (dict(lie_cl=5), 'Content-Length'), (dict(overlong=True), 'mais de')):
             srv = FakeServer(**kw)
             with self.patched(srv): self.assertEqual(self.run_cli('--phase', 'canary', '--route-label', 'r', '--audited'), 3, kw)
-            c = json.load(open(os.path.join(self.root, 'runs/blc1/canary.json'))); self.assertFalse(c['ok']); self.assertIn(frag, c['results'][0]['reason'], kw)
+            c = jl(os.path.join(self.root, 'runs/blc1/canary.json')); self.assertFalse(c['ok']); self.assertIn(frag, c['results'][0]['reason'], kw)
             self.assertEqual(self.canary_leftovers(), [], kw); self.assertEqual(self.raw_bytes(), 0, kw); self.assertLessEqual(srv.body_bytes_read, B.CHUNK + 1, kw)
 
     def test_canary_json_is_required_valid_by_phase2(self):
         srv = FakeServer(); self.ready_fake(srv)
         with self.patched(srv): self.assertEqual(self.run_cli('--phase', 'canary', '--route-label', 'r', '--audited'), 0)
-        p = os.path.join(self.root, 'runs/blc1/canary.json'); good = json.load(open(p))
+        p = os.path.join(self.root, 'runs/blc1/canary.json'); good = jl(p)
         muts = (lambda c: c.pop('method'), lambda c: c.update(deviation_id='outro'), lambda c: c['results'][0].update(mode='get'), lambda c: c['results'][0].update(full_get=True),
                 lambda c: c['results'][0].update(md5_ok=False), lambda c: c['results'][1].update(md5_obtained='0' * 32), lambda c: c['results'][1].update(blocks=1), lambda c: c['results'].pop(),
                 lambda c: c['results'][0].update(result='falha'))
         for mut in muts:
-            c = json.loads(json.dumps(good)); mut(c); json.dump(c, open(p, 'w'))
+            c = json.loads(json.dumps(good)); mut(c); jd(c, p)
             with self.patched(srv): self.assertEqual(self.run_cli('--phase', 'phase2', '--route-label', 'r', '--audited'), 3)
-        json.dump(good, open(p, 'w'))
+        jd(good, p)
         with self.patched(srv): self.assertEqual(self.run_cli('--phase', 'phase2', '--route-label', 'r', '--audited'), 0)
 
     def test_body_longer_than_requested_is_bounded(self):
         srv = FakeServer(overlong=True); url = self.plan[2]['url']
         with self.patched(srv):
-            with self.assertRaises(B.Parar) as cm: B.Net(pause=0).range_get(url, 0, 4095)
+            with self.assertRaises(B.Parar) as cm: self.net().range_get(url, 0, 4095)
         self.assertIn('mais de', str(cm.exception)); self.assertLessEqual(srv.body_bytes_read, 4096 + 1)
 
     def test_check_disk_floor_on_both_paths(self):
@@ -603,8 +632,8 @@ class T12(_Base):
     def test_fetch_gate_accepts_only_current_script_sha(self):
         self.pipeline_ready(); me = B.sha256_file(B.__file__); old = 'da65decc85d203d40ad52bdafa452bda0951213910f67c778bebea3ad0665a6e'
         self.assertEqual(B.check_registered(self.root), []); self.assertIn(old, B.REVOKED_FETCH_SHA256)
-        nt = os.path.join(self.root, 'NOTES.md'); keep = open(nt).read()
-        def probs(txt): open(nt, 'w').write(txt); return B.check_registered(self.root)
+        nt = os.path.join(self.root, 'NOTES.md'); keep = rd(nt)
+        def probs(txt): wr(nt, txt); return B.check_registered(self.root)
         self.assertEqual(probs(keep + 'historico: %s\n' % old), [])                                  # o sha antigo como TEXTO no NOTES nao atrapalha o atual
         self.assertTrue(any('so o script atual passa' in x for x in probs(keep + '%s: sha256=%s\n' % (B.FETCH_CURRENT_TAG, '2' * 64))))   # a ultima linha vale
         self.assertTrue(any('REVOGADO' in x for x in probs(keep.replace('%s: sha256=%s' % (B.FETCH_CURRENT_TAG, me), '%s: sha256=%s' % (B.FETCH_CURRENT_TAG, old)))))
@@ -612,43 +641,49 @@ class T12(_Base):
         self.assertTrue(any('REVOGADO' in x for x in probs(keep + '%s: sha256=%s\n' % (B.FETCH_REVOKED_TAG, me))))
         self.assertTrue(any('ilegivel' in x for x in probs(keep + '%s: sha256=xyz\n' % B.FETCH_CURRENT_TAG)))
         with mock.patch.dict(B.REVOKED_FETCH_SHA256, {me: 'teste'}):                                  # simula "este arquivo e o antigo": o portao recusa
-            open(nt, 'w').write(keep); self.assertTrue(any('REVOGADO' in x for x in B.check_registered(self.root)))
-        open(nt, 'w').write(keep + '%s: sha256=%s\n' % (B.FETCH_CURRENT_TAG, old))
+            wr(nt, keep); self.assertTrue(any('REVOGADO' in x for x in B.check_registered(self.root)))
+        wr(nt, keep + '%s: sha256=%s\n' % (B.FETCH_CURRENT_TAG, old))
         for ph in ('canary', 'phase1', 'phase2'):                                                    # toda fase atras do portao para
             self.assertEqual(self.run_cli('--phase', ph, '--route-label', 'r', '--audited'), 3, ph)
 
     def test_tls_on_no_proxy_no_alternate_host(self):
-        src = open(B.__file__, encoding='utf-8').read()
+        src = rd(B.__file__)
         for bad in ('CERT_NONE', 'check_hostname = False', '_create_unverified_context', 'set_tunnel', 'ProxyHandler', 'HTTPS_PROXY', 'proxies', 'verify=False', 'ssl._create'):
             self.assertNotIn(bad, src, bad)
-        c, path = B.Net()._conn('https://example.invalid/a?b=1')
+        hosts = {('example.invalid', 443), ('example.invalid', 80)}
+        c, path = B.Net(allowed_hosts=hosts)._conn('https://example.invalid/a?b=1')
         self.assertEqual((c.host, c.port, path), ('example.invalid', 443, '/a?b=1')); self.assertEqual(c._context.verify_mode, ssl.CERT_REQUIRED); self.assertTrue(c._context.check_hostname)
         self.assertIsNone(getattr(c, '_tunnel_host', None))
         with mock.patch.dict(os.environ, {'HTTPS_PROXY': 'http://proxy.invalid:3128', 'https_proxy': 'http://proxy.invalid:3128'}):
-            c, _ = B.Net()._conn('https://example.invalid/a'); self.assertEqual(c.host, 'example.invalid'); self.assertIsNone(getattr(c, '_tunnel_host', None))
-        with self.assertRaises(B.Parar): B.Net()._conn('ftp://example.invalid/x')
+            c, _ = B.Net(allowed_hosts=hosts)._conn('https://example.invalid/a'); self.assertEqual(c.host, 'example.invalid'); self.assertIsNone(getattr(c, '_tunnel_host', None))
+        with self.assertRaises(B.Parar): B.Net(allowed_hosts=hosts)._conn('ftp://example.invalid/x')
 
     def test_real_notes_name_this_script_as_current(self):
         """o NOTES REAL do repositorio aponta para este script e revoga o da65decc... (o gate real passa; o antigo nao)."""
-        notes = open(os.path.join(B.ROOT, 'NOTES.md'), encoding='utf-8').read(); me = B.sha256_file(B.__file__)
+        notes = rd(os.path.join(B.ROOT, 'NOTES.md')); me = B.sha256_file(B.__file__)
         cur = [l.strip() for l in notes.splitlines() if l.startswith(B.FETCH_CURRENT_TAG + ':')]
         self.assertEqual(cur[-1], '%s: sha256=%s' % (B.FETCH_CURRENT_TAG, me)); self.assertEqual(B.fetch_gate(B.ROOT, notes), [])
-        old = 'da65decc85d203d40ad52bdafa452bda0951213910f67c778bebea3ad0665a6e'
-        self.assertIn('%s: sha256=%s' % (B.FETCH_REVOKED_TAG, old), [l.strip() for l in notes.splitlines()]); self.assertIn(old, B.REVOKED_FETCH_SHA256)
+        lines = [l.strip() for l in notes.splitlines()]
+        for old in ('da65decc85d203d40ad52bdafa452bda0951213910f67c778bebea3ad0665a6e', '82692f065f4e57711322a21272b6232bcffd8ceec1bd9eaf5e6d3fb2d9be428e'):   # commit 5-11 e commit 12
+            self.assertIn('%s: sha256=%s' % (B.FETCH_REVOKED_TAG, old), lines); self.assertIn(old, B.REVOKED_FETCH_SHA256)
         self.assertNotIn(me, B.REVOKED_FETCH_SHA256)
+        for old in ('da65decc85d203d40ad52bdafa452bda0951213910f67c778bebea3ad0665a6e', '82692f065f4e57711322a21272b6232bcffd8ceec1bd9eaf5e6d3fb2d9be428e'):   # nenhum revogado e o ATUAL
+            self.assertNotEqual(cur[-1], '%s: sha256=%s' % (B.FETCH_CURRENT_TAG, old))
 
     def test_adendo_9f_present_prereg_untouched_no_auditado_written(self):
-        ad = open(os.path.join(B.ROOT, 'prereg_addenda', 'ADENDO_9f_BLC1.md'), encoding='utf-8').read(); me = B.sha256_file(B.__file__)
-        for need in ('ADENDO-9f-CANARIO-RANGE', 'da65decc85d203d40ad52bdafa452bda0951213910f67c778bebea3ad0665a6e', me, 'md5', 'Range', 'NÃO foi acrescentado ao `PREREG.md`'):
+        ad = rd(os.path.join(B.ROOT, 'prereg_addenda', 'ADENDO_9f_BLC1.md')); me = B.sha256_file(B.__file__)
+        c12 = '82692f065f4e57711322a21272b6232bcffd8ceec1bd9eaf5e6d3fb2d9be428e'     # script do commit 12, citado pelo 9f.5 (publicado; o adendo nao muda no commit 13)
+        for need in ('ADENDO-9f-CANARIO-RANGE', 'da65decc85d203d40ad52bdafa452bda0951213910f67c778bebea3ad0665a6e', c12, 'md5', 'Range', 'NÃO foi acrescentado ao `PREREG.md`'):
             self.assertIn(need, ad)
+        self.assertNotEqual(me, c12)                                              # commit 13: o script mudou; o 82692f06 esta revogado no NOTES (ver test_real_notes...)
         self.assertEqual(B.DEVIATION_ID, 'ADENDO-9f-CANARIO-RANGE')
         self.assertFalse([l for l in ad.splitlines() if l.lstrip('-* ').startswith('AUDITADO')])                       # a linha AUDITADO e da Kryptos/Voynich, depois
         self.assertEqual(B.sha256_file(os.path.join(B.ROOT, 'PREREG.md')), '40d316565af59945480599b0a8eaf90d76ae77dfa00f9ce5d1cddb1e2096aea7')   # PREREG byte-identico
-        notes = open(os.path.join(B.ROOT, 'NOTES.md'), encoding='utf-8').read(); self.assertIn(B.sha256_file(os.path.join(B.ROOT, 'prereg_addenda', 'ADENDO_9f_BLC1.md')), notes)
+        notes = rd(os.path.join(B.ROOT, 'NOTES.md')); self.assertIn(B.sha256_file(os.path.join(B.ROOT, 'prereg_addenda', 'ADENDO_9f_BLC1.md')), notes)
 
     def test_dry_run_describes_canary_as_range_only(self):
         import contextlib, io
-        o = io.StringIO()
+        o = io.StringIO(); self.notes()
         with contextlib.redirect_stdout(o): self.assertEqual(self.run_cli('--dry-run'), 0)
         out = o.getvalue(); self.assertIn('remontado so por Range', out); self.assertIn('sem GET inteiro', out); self.assertNotIn('GET inteiro)', out.replace('sem GET inteiro', ''))
         self.assertIn('DOIS discos', out)
@@ -664,9 +699,9 @@ class T12(_Base):
             self.assertEqual(B.utc_z(datetime.datetime(2026, 12, 10, 1, 30, tzinfo=datetime.timezone(datetime.timedelta(hours=-7)))), '2026-12-10T08:30:00Z')
             srv = FakeServer(); self.pipeline_ready()
             with self.patched(srv): self.assertEqual(self.run_cli('--phase', 'canary', '--route-label', 'rota-x', '--audited'), 0)
-            c = json.load(open(os.path.join(self.root, 'runs/blc1/canary.json'))); self.assertRegex(c['utc'], z)
+            c = jl(os.path.join(self.root, 'runs/blc1/canary.json')); self.assertRegex(c['utc'], z)
             self.assertEqual(B.canary_valid(self.root, 'rota-x')['utc'], c['utc'])
-            for l in [l for l in open(os.path.join(self.logdir, B.OPERATOR_LOG), encoding='utf-8').read().splitlines() if l.strip()]:
+            for l in [l for l in rd(os.path.join(self.logdir, B.OPERATOR_LOG)).splitlines() if l.strip()]:
                 self.assertRegex(l.split()[0], z)
         finally:
             if old is None: os.environ.pop('TZ', None)
@@ -677,14 +712,301 @@ class T12(_Base):
 
     def test_no_external_timeout_binary_and_python_socket_timeouts(self):
         """O Mac nao tem o binario `timeout`: o script nao chama programa externo nenhum; os prazos sao do proprio Python (socket)."""
-        src = open(B.__file__, encoding='utf-8').read()
+        src = rd(B.__file__)
         for bad in ('subprocess', 'os.system', 'os.popen', 'os.exec', 'timeout 3', "'timeout'", '"timeout"'):
             self.assertNotIn(bad, src)
         self.assertGreater(B.Net().timeout, 0); self.assertEqual(src.count('timeout=self.timeout'), 2)                 # HTTPS e HTTP
 
     def test_operator_log_records_script_sha(self):
         self.run_cli('--phase', 'md5')
-        self.assertIn('script_sha256=%s' % B.sha256_file(B.__file__), open(os.path.join(self.logdir, B.OPERATOR_LOG), encoding='utf-8').read())
+        self.assertIn('script_sha256=%s' % B.sha256_file(B.__file__), rd(os.path.join(self.logdir, B.OPERATOR_LOG)))
+
+class T13(_Base):
+    """Commit 13 (endurecimento, sem mudanca de metodo): lista de hosts permitidos; canary.json invalidado no inicio e ok=false em qualquer excecao + script_sha256;
+    --dry-run falha fechado com script revogado; sem ResourceWarning (a guarda esta no tearDown do _Base). Camada HTTP simulada ou loopback; nenhum dado de BLC1."""
+    def patched(self, srv): return mock.patch.object(B.Net, '_conn', lambda net, u: srv.conn(u))
+    def canary_p(self): return os.path.join(self.root, 'runs/blc1/canary.json')
+    def run_canary(self, srv, route='r'):
+        with self.patched(srv): return self.run_cli('--phase', 'canary', '--route-label', route, '--audited')
+    def ready(self):
+        self.pipeline_ready(); srv = FakeServer()
+        with self.patched(srv): self.assertEqual(self.run_cli('--phase', 'phase1', '--audited'), 0)
+        return srv
+    def asides(self): return sorted(f for f in os.listdir(os.path.join(self.root, 'runs/blc1')) if f.startswith('canary.json.invalidado-'))
+
+    # ---- item 2: lista de hosts permitidos
+    def test_plan_hosts_are_host_port_pairs_of_the_plan(self):
+        self.assertEqual(B.plan_hosts(self.plan), frozenset({('127.0.0.1', self.port)}))
+        self.assertEqual(B.endpoint_of('HTTP://BLPD2.SSL.Berkeley.EDU/a/b.fil'), ('blpd2.ssl.berkeley.edu', 80))
+        self.assertEqual(B.endpoint_of('https://x.example:8443/a'), ('x.example', 8443)); self.assertEqual(B.endpoint_of('https://x.example/a'), ('x.example', 443))
+        for bad in ('ftp://x.example/a', 'file:///etc/passwd', 'http://user:pw@x.example/a', 'http:///a', 'http://x.example:notaport/a', 'x.example/a'):
+            with self.assertRaises(B.Parar, msg=bad): B.endpoint_of(bad)
+        self.assertEqual(B.plan_hosts([dict(url=''), dict(url='http://a.example/x'), dict(url='http://A.example:80/y')]), frozenset({('a.example', 80)}))
+
+    def test_other_host_or_port_refused_before_any_connection(self):
+        net = self.net(); url = self.plan[2]['url']; path = url.split('127.0.0.1:%d' % self.port)[1]
+        def boom(*a, **k): raise AssertionError('abriu conexao com host fora da lista')
+        others = ['http://example.invalid%s' % path, 'http://localhost:%d%s' % (self.port, path), 'http://127.0.0.1:%d%s' % (self.port + 1, path), 'https://127.0.0.1%s' % path,
+                  'http://127.0.0.2:%d%s' % (self.port, path), 'http://blpd2.ssl.berkeley.edu%s' % path]
+        with mock.patch.object(http.client, 'HTTPConnection', boom), mock.patch.object(http.client, 'HTTPSConnection', boom):
+            for u in others:
+                with self.assertRaises(B.Parar, msg=u) as cm: net.request('HEAD', u)
+                self.assertIn('fora da lista de hosts permitidos', str(cm.exception))
+                with self.assertRaises(B.Parar, msg=u) as cm: net.range_get(u, 0, 4095)
+                self.assertIn('fora da lista de hosts permitidos', str(cm.exception))
+            for no_list in (None, (), []):                                        # sem lista configurada: nenhuma conexao (falha fechada)
+                with self.assertRaises(B.Parar, msg=repr(no_list)) as cm: B.Net(pause=0, allowed_hosts=no_list).request('HEAD', url)
+                self.assertIn('sem lista de hosts permitidos', str(cm.exception))
+            with self.assertRaises(B.Parar): net.request('HEAD', 'http://user:pw@127.0.0.1:%d%s' % (self.port, path))
+        self.assertEqual(net.requests, 0)
+        st, h, body = net.request('HEAD', url); self.assertEqual(st, 200); self.assertGreater(int(h['content-length']), 0)         # o host do plano passa (loopback real)
+        self.assertEqual(len(net.range_get(url, 0, 4095)[0]), 4096)
+
+    def test_redirects_never_followed_and_outside_host_named(self):
+        net = self.net(); base = 'http://127.0.0.1:%d' % self.port
+        with self.assertRaises(B.Parar) as cm: net.request('HEAD', base + '/redir')
+        self.assertIn('redirecionamento 302 para host fora da lista de hosts permitidos (example.invalid:80)', str(cm.exception)); self.assertNotIn('/x', str(cm.exception))
+        with self.assertRaises(B.Parar) as cm: net.range_get(base + '/redir', 0, 4095)
+        self.assertIn('fora da lista de hosts permitidos (example.invalid:80)', str(cm.exception))
+        with self.assertRaises(B.Parar) as cm: net.request('HEAD', base + '/redir_same')            # mesmo host permitido: ainda assim nunca seguido
+        self.assertIn('nunca e seguido', str(cm.exception)); self.assertNotIn('fora da lista', str(cm.exception))
+        with self.assertRaises(B.Parar) as cm: net.range_get(base + '/redir_same', 0, 4095)
+        self.assertIn('nunca e seguido', str(cm.exception))
+        for loc in ('http://evil.example/x', '//evil.example/x', '/rel', ''):                       # Location arbitrario (relativo, sem host, vazio): sempre PARAR
+            with self.assertRaises(B.Parar, msg=loc): net.refuse_redirect(base + '/a', 301, {'location': loc})
+        net.refuse_redirect(base + '/a', 206, {}); net.refuse_redirect(base + '/a', 200, {'location': 'http://evil.example/x'})   # so 3xx e tratado aqui
+
+    def test_cli_net_gets_only_the_plan_hosts(self):
+        self.pipeline_ready(); seen = []; RealNet = B.Net
+        class Spy(RealNet):
+            def __init__(self, *a, **k): seen.append(k.get('allowed_hosts')); RealNet.__init__(self, *a, **k)
+        with mock.patch.object(B, 'Net', Spy):
+            self.assertEqual(self.run_cli('--phase', 'phase1', '--audited'), 0)           # loopback REAL: o host do plano passa pela lista
+        self.assertEqual(seen, [B.plan_hosts(B.load_plan(self.root))]); self.assertEqual(set(seen[0]), {('127.0.0.1', self.port)})
+
+    def test_phase1_stops_on_redirect_outside_plan_host(self):
+        self.pipeline_ready(); plan_p = os.path.join(self.root, 'data/blc1/blc1_fetch_plan.tsv')
+        with mock.patch.object(B.Net, 'request', lambda net, m, u, rng=None: net.refuse_redirect(u, 302, {'location': 'http://evil.example/x'})):
+            self.assertEqual(self.run_cli('--phase', 'phase1', '--audited'), 3)
+
+    # ---- item 3: canario invalidado no inicio, ok=false em qualquer excecao, script_sha256
+    def test_canary_json_records_script_sha_and_state(self):
+        srv = self.ready(); self.assertEqual(self.run_canary(srv), 0)
+        c = jl(self.canary_p()); me = B.sha256_file(B.__file__)
+        self.assertTrue(c['ok']); self.assertEqual((c['script_sha256'], c['state']), (me, 'completo')); self.assertEqual(B.canary_valid(self.root, 'r')['script_sha256'], me)
+        self.assertEqual(self.asides(), [])                                                       # nao havia canario anterior para por de lado
+        self.assertFalse(os.path.exists(self.canary_p() + '.tmp'))
+
+    def test_new_canary_run_sets_old_canary_aside_atomically(self):
+        srv = self.ready(); self.assertEqual(self.run_canary(srv), 0); old = rd(self.canary_p(), 'rb')
+        seen = {}
+        orig = B.reassemble_canary
+        def spy(*a, **k):
+            seen['mid'] = jl(self.canary_p()); return orig(*a, **k)                              # durante o canario o arquivo e o 'in_progress' ok=false
+        with mock.patch.object(B, 'reassemble_canary', spy): self.assertEqual(self.run_canary(srv), 0)
+        self.assertFalse(seen['mid']['ok']); self.assertEqual(seen['mid']['state'], 'in_progress'); self.assertEqual(seen['mid']['script_sha256'], B.sha256_file(B.__file__))
+        a = self.asides(); self.assertEqual(len(a), 1); self.assertEqual(rd(os.path.join(self.root, 'runs/blc1', a[0]), 'rb'), old)    # o antigo ficou la, intacto
+        self.assertEqual(self.run_canary(srv), 0); self.assertEqual(len(self.asides()), 2)        # outra rodada: nome novo, nada sobrescrito
+
+    def test_canary_non_parar_exceptions_leave_ok_false_and_phase2_refuses(self):
+        srv = self.ready(); self.assertEqual(self.run_canary(srv), 0)
+        with self.patched(srv): self.assertEqual(self.run_cli('--phase', 'phase2', '--route-label', 'r', '--audited', '--limit-files', '1'), 0)   # o canario antigo vale
+        for exc in (OSError(errno.ENOSPC, 'No space left on device'), PermissionError(errno.EACCES, 'x'), MemoryError(), RuntimeError('bug'), KeyboardInterrupt()):
+            self.assertEqual(self.run_canary(srv), 0)                                             # canario valido de novo (ok=true)
+            self.assertTrue(jl(self.canary_p())['ok'])
+            with mock.patch.object(B, 'reassemble_canary', side_effect=exc):
+                with self.assertRaises(type(exc), msg=repr(exc)): self.run_canary(srv)            # nao e Parar: sai com a excecao (traceback), como antes
+            c = jl(self.canary_p()); self.assertIs(c['ok'], False, repr(exc)); self.assertEqual(c['state'], 'abortado')
+            self.assertIn(exc.__class__.__name__, c['reason']); self.assertNotIn('No space', c['reason'])        # so o nome da classe, nunca a mensagem
+            with self.patched(srv): self.assertEqual(self.run_cli('--phase', 'phase2', '--route-label', 'r', '--audited'), 3, repr(exc))
+            with self.assertRaises(B.Parar): B.canary_valid(self.root, 'r')
+
+    def test_canary_disk_full_while_saving_keeps_in_progress_invalid(self):
+        srv = self.ready(); self.assertEqual(self.run_canary(srv), 0)
+        real = B.write_json_atomic; calls = []
+        def flaky(path, obj):
+            calls.append(obj.get('state'))
+            if len(calls) > 1: raise OSError(errno.ENOSPC, 'No space left on device')           # o 1o save (in_progress) passa; todo o resto falha (disco cheio)
+            return real(path, obj)
+        with mock.patch.object(B, 'write_json_atomic', flaky), self.assertRaises(OSError): self.run_canary(srv)
+        c = jl(self.canary_p()); self.assertIs(c['ok'], False); self.assertEqual(c['state'], 'in_progress')    # o ultimo canary.json gravado e o do inicio: ok=false
+        with self.patched(srv): self.assertEqual(self.run_cli('--phase', 'phase2', '--route-label', 'r', '--audited'), 3)
+
+    def test_canary_cannot_write_at_all_leaves_no_valid_canary(self):
+        srv = self.ready(); self.assertEqual(self.run_canary(srv), 0); before = sorted(os.listdir(self.rawdir)); nreq = len(srv.calls)
+        with mock.patch.object(B, 'write_json_atomic', side_effect=OSError(errno.ENOSPC, 'x')), self.assertRaises(OSError): self.run_canary(srv)
+        self.assertFalse(os.path.exists(self.canary_p()))                                         # o antigo foi por de lado ANTES; nao existe canario valido
+        self.assertEqual(len(self.asides()), 1)
+        with self.patched(srv):
+            self.assertEqual(self.run_cli('--phase', 'phase2', '--route-label', 'r', '--audited'), 3)
+        self.assertEqual(sorted(os.listdir(self.rawdir)), before); self.assertEqual(len(srv.calls), nreq)   # nenhuma requisicao: a falha foi ANTES de ler
+
+    def test_old_canary_invalidated_even_if_rename_fails_or_everything_fails(self):
+        srv = self.ready(); self.assertEqual(self.run_canary(srv), 0); real = os.replace
+        def no_aside(src, dst):
+            if os.path.basename(src) == 'canary.json': raise OSError(errno.EXDEV, 'rename falhou')
+            return real(src, dst)
+        with mock.patch.object(os, 'replace', no_aside): self.assertEqual(self.run_canary(srv), 0)    # sem rename: sobrescreve no lugar ok=false e o canario novo vale
+        self.assertTrue(jl(self.canary_p())['ok'])
+        calls = []
+        def no_aside_then_fail(path, obj):
+            calls.append(obj.get('state'))
+            raise OSError(errno.ENOSPC, 'x')
+        with mock.patch.object(os, 'replace', no_aside), mock.patch.object(B, 'write_json_atomic', no_aside_then_fail):
+            with self.assertRaises(B.Parar) as cm: B.invalidate_canary(self.root)
+        self.assertIn('nao consegui invalidar', str(cm.exception))
+        with mock.patch.object(os, 'replace', no_aside), mock.patch.object(B, 'write_json_atomic', no_aside_then_fail):
+            self.assertEqual(self.run_canary(srv), 3)                                             # nem rename nem sobrescrita: PARAR antes de ler qualquer coisa (rc 3)
+        self.assertEqual(calls, ['invalidado', 'invalidado'])
+
+    def test_failed_gate_or_stop_also_invalidates_old_canary(self):
+        srv = self.ready(); self.assertEqual(self.run_canary(srv), 0)
+        with self.patched(srv): self.assertEqual(self.run_cli('--phase', 'canary', '--route-label', 'r'), 3)       # sem --audited: PARAR
+        c = jl(self.canary_p()); self.assertIs(c['ok'], False); self.assertEqual(c['state'], 'abortado'); self.assertIn('--audited', c['reason'])
+        self.assertEqual(self.run_canary(srv), 0); self.assertTrue(jl(self.canary_p())['ok'])
+        bad = FakeServer(tamper=[self.url_path_of('canario_Range')]); self.assertEqual(self.run_canary(bad), 3)
+        self.assertIs(jl(self.canary_p())['ok'], False)
+    def url_path_of(self, role): return [p for p in self.plan if p['role'] == role][0]['url'].split('127.0.0.1:%d' % self.port)[1]
+
+    def test_phase2_requires_canary_from_the_current_script(self):
+        srv = self.ready(); self.assertEqual(self.run_canary(srv), 0); good = jl(self.canary_p()); me = B.sha256_file(B.__file__)
+        muts = (lambda c: c.pop('script_sha256'), lambda c: c.update(script_sha256='0' * 64), lambda c: c.update(script_sha256='82692f065f4e57711322a21272b6232bcffd8ceec1bd9eaf5e6d3fb2d9be428e'),
+                lambda c: c.update(script_sha256=None), lambda c: c.update(script_sha256=me.upper()), lambda c: c.update(state='in_progress'), lambda c: c.pop('state'),
+                lambda c: c.update(ok='true'), lambda c: c.update(ok=1))
+        for i, mut in enumerate(muts):
+            c = json.loads(json.dumps(good)); mut(c); jd(c, self.canary_p())
+            with self.patched(srv): self.assertEqual(self.run_cli('--phase', 'phase2', '--route-label', 'r', '--audited'), 3, i)
+        jd(good, self.canary_p())
+        with self.patched(srv): self.assertEqual(self.run_cli('--phase', 'phase2', '--route-label', 'r', '--audited'), 0)
+        with self.assertRaises(B.Parar) as cm: (lambda: (jd(dict(good, script_sha256='1' * 64), self.canary_p()), B.canary_valid(self.root, 'r')))()
+        self.assertIn('outro script', str(cm.exception))
+        wr(self.canary_p(), '{ nao e json'); 
+        with self.assertRaises(B.Parar): B.canary_valid(self.root, 'r')                           # ilegivel: PARAR, nao traceback
+
+    # ---- item 4: --dry-run falha fechado
+    def test_dry_run_fails_closed_with_revoked_or_not_current_script(self):
+        me = B.sha256_file(B.__file__); self.notes()
+        self.assertEqual(self.run_cli('--dry-run'), 0)
+        nt = os.path.join(self.root, 'NOTES.md'); keep = rd(nt)
+        with mock.patch.dict(B.REVOKED_FETCH_SHA256, {me: 'teste'}): self.assertEqual(self.run_cli('--dry-run'), 3)             # revogado pelo codigo
+        wr(nt, keep + '%s: sha256=%s\n' % (B.FETCH_REVOKED_TAG, me)); self.assertEqual(self.run_cli('--dry-run'), 3)           # revogado pelo NOTES
+        wr(nt, keep + '%s: sha256=%s\n' % (B.FETCH_CURRENT_TAG, '2' * 64)); self.assertEqual(self.run_cli('--dry-run'), 3)    # nao e o ATUAL
+        wr(nt, '\n'.join(l for l in keep.splitlines() if not l.startswith(B.FETCH_CURRENT_TAG)) + '\n'); self.assertEqual(self.run_cli('--dry-run'), 3)   # sem a linha
+        wr(nt, ''); self.assertEqual(self.run_cli('--dry-run'), 3); os.remove(nt); self.assertEqual(self.run_cli('--dry-run'), 3)
+        wr(nt, keep); self.assertEqual(self.run_cli('--dry-run'), 0)
+
+    def test_dry_run_process_exit_code_with_revoked_copy(self):
+        """processo de verdade: a COPIA do script em <root>/src, revogada no NOTES, faz o --dry-run sair com codigo != 0 (e a boa, 0)."""
+        self.notes(); script = os.path.join(self.root, 'src', 'blc1_fetch.py'); nt = os.path.join(self.root, 'NOTES.md'); keep = rd(nt)
+        def go():
+            r = subprocess.run([sys.executable, script, '--root', self.root, '--rawdir', self.rawdir, '--logdir', self.logdir, '--dry-run'], capture_output=True, text=True, timeout=120)
+            return r.returncode, r.stdout, r.stderr
+        rc, out, err = go(); self.assertEqual(rc, 0, err); self.assertIn('hosts permitidos', out); self.assertIn('127.0.0.1:%d' % self.port, out)
+        wr(nt, keep + '%s: sha256=%s\n' % (B.FETCH_REVOKED_TAG, B.sha256_file(script)))
+        rc, out, err = go(); self.assertEqual(rc, 3); self.assertIn('REVOGADO', out + err); self.assertIn('PARAR', err)
+        self.assertEqual(err.count('ResourceWarning'), 0)
+
+    # ---- item 5
+    def test_helpers_close_files(self):
+        p = os.path.join(self.tmp, 'x.txt'); wr(p, 'a\n'); self.assertEqual(B.read_text(p), 'a\n'); self.assertEqual(B.read_bytes(p), b'a\n'); wr(os.path.join(self.tmp, 'j.json'), '{"a": 1}')
+        self.assertEqual(B.load_json(os.path.join(self.tmp, 'j.json')), {'a': 1})
+        src = rd(B.__file__)
+        self.assertEqual([l for l in src.splitlines() if re.search(r'(?<![\w.])open\(', l) and not re.search(r'\bwith open\(', l)], [])    # todo open() do script e em `with`
+
+    def test_revoked_list_has_both_old_scripts(self):
+        self.assertEqual(set(B.REVOKED_FETCH_SHA256), {'da65decc85d203d40ad52bdafa452bda0951213910f67c778bebea3ad0665a6e', '82692f065f4e57711322a21272b6232bcffd8ceec1bd9eaf5e6d3fb2d9be428e'})
+        self.assertIn('commit 13', B.REVOKED_FETCH_SHA256['82692f065f4e57711322a21272b6232bcffd8ceec1bd9eaf5e6d3fb2d9be428e']); self.assertNotIn(B.sha256_file(B.__file__), B.REVOKED_FETCH_SHA256)
+
+
+    # ---- commit 13: U-1 (Content-Range com total '*'), U-2 (portao AUDITADO estrito) e U-5 (TLS so vale para https)
+    # ---- U-1
+    def test_u1_content_range_star_or_wrong_total_refused_before_body(self):
+        url = self.plan[2]['url']
+        for kw, frag in ((dict(bad_cr='star'), "total '*'"), (dict(bad_cr='total'), 'esperado')):
+            srv = FakeServer(**kw)
+            with self.patched(srv):
+                with self.assertRaises(B.Parar, msg=str(kw)) as cm: self.net().range_get(url, 0, 4095, expected_total=len(Handler.files[url.split('127.0.0.1:%d' % self.port)[1]]))
+            self.assertIn(frag, str(cm.exception)); self.assertEqual(srv.body_bytes_read, 0, kw)
+        srv = FakeServer(bad_cr='star')                                                           # '*' falha mesmo sem expected_total (nenhum caminho aceita total desconhecido)
+        with self.patched(srv), self.assertRaises(B.Parar): self.net().range_get(url, 0, 4095)
+        with self.patched(FakeServer()):
+            body, total = self.net().range_get(url, 0, 4095); self.assertEqual((len(body), total), (4096, len(Handler.files[url.split('127.0.0.1:%d' % self.port)[1]])))
+            with self.assertRaises(B.Parar): self.net().range_get(url, 0, 4095, expected_total=12345)       # total exato diferente do esperado
+    def test_u1_canary_with_star_total_fails_closed(self):
+        srv = self.ready(); self.assertEqual(self.run_canary(srv), 0)
+        bad = FakeServer(bad_cr='star'); self.assertEqual(self.run_canary(bad), 3)
+        self.assertIs(jl(self.canary_p())['ok'], False)
+        cdir = os.path.join(self.rawdir, 'canary'); leftovers = [f for dp, _, fs in os.walk(cdir) for f in fs if f.endswith('.partial')] if os.path.isdir(cdir) else []
+        self.assertEqual(leftovers, [])                                                           # nenhum .partial; o .fil do canario BOM anterior nao e tocado por esta falha
+    def test_u1_phase2_slices_with_star_total_stop(self):
+        srv = self.ready(); self.assertEqual(self.run_canary(srv), 0)
+        with self.patched(FakeServer(bad_cr='star')): self.assertEqual(self.run_cli('--phase', 'phase2', '--route-label', 'r', '--audited'), 3)
+        self.assertFalse([f for dp, _, fs in os.walk(self.rawdir) for f in fs if f.startswith('int_')])
+        with self.patched(FakeServer(bad_cr='total')): self.assertEqual(self.run_cli('--phase', 'phase2', '--route-label', 'r', '--audited'), 3)
+        with self.patched(FakeServer()): self.assertEqual(self.run_cli('--phase', 'phase2', '--route-label', 'r', '--audited'), 0)
+
+    # ---- U-2
+    OLD_C12 = '82692f065f4e57711322a21272b6232bcffd8ceec1bd9eaf5e6d3fb2d9be428e'
+    def strict_ok(self): return B.audit_gate_strict(self.root)
+    def test_u2_old_9e_line_alone_does_not_open_canary_or_phase2(self):
+        self.pipeline_ready(); srv = FakeServer()
+        with self.patched(srv): self.assertEqual(self.run_cli('--phase', 'phase1', '--audited'), 0)       # fase 1 (so cabecalho) continua com o portao do 9d.7
+        self.notes(*self.audit_lines_9e()); self.assertTrue(B.audit_gate(self.root)[0]); ok, why = self.strict_ok(); self.assertFalse(ok); self.assertIn('JUNTOS', why)
+        n = len(srv.calls)
+        self.assertEqual(self.run_canary(srv), 3); self.assertEqual(len(srv.calls), n); self.assertFalse(os.path.isdir(os.path.join(self.rawdir, 'canary')))
+        self.assertIs(jl(self.canary_p())['ok'], False)
+        with self.patched(srv): self.assertEqual(self.run_cli('--phase', 'phase2', '--route-label', 'r', '--audited'), 3)
+        self.assertEqual(len(srv.calls), n)
+    def test_u2_9f_line_with_old_script_sha_does_not_count_for_new_script(self):
+        self.pipeline_ready(); srv = FakeServer()
+        self.notes(*self.audit_lines(script=self.OLD_C12)); self.assertNotEqual(B.sha256_file(B.__file__), self.OLD_C12)
+        ok, why = self.strict_ok(); self.assertFalse(ok); self.assertIn('Kryptos', why); self.assertIn('Voynich', why)
+        n = len(srv.calls); self.assertEqual(self.run_canary(srv), 3); self.assertEqual(len(srv.calls), n)
+        with self.patched(srv): self.assertEqual(self.run_cli('--phase', 'phase2', '--route-label', 'r', '--audited'), 3)
+    def test_u2_each_pin_is_required_and_both_auditors(self):
+        self.pipeline_ready(); k, v = self.audit_lines(); pre = B.sha256_file(os.path.join(self.root, 'PREREG.md')); add = B.sha256_file(os.path.join(self.root, B.ADDENDUM_IN_FORCE)); me = B.sha256_file(B.__file__)
+        for name, lines in (('so Kryptos', [k]), ('so Voynich', [v]), ('sem sha do script', [l.replace(me, '') for l in (k, v)]), ('sem sha do adendo', [l.replace(add, '') for l in (k, v)]),
+                            ('sem sha do PREREG', [l.replace(pre, '') for l in (k, v)]), ('adendo errado', self.audit_lines(addendum='1' * 64)), ('sem AUDITADO', [l.replace('AUDITADO', 'visto') for l in (k, v)]),
+                            ('Kryptos duas vezes', [k, k]), ('prereg e adendo sem script', ['- AUDITADO: Elyra Kryptos %s %s' % (pre, add), '- AUDITADO: Elyra Voynich %s %s' % (pre, add)])):
+            self.notes(*lines); self.assertFalse(self.strict_ok()[0], name)
+        self.notes(k, v); self.assertEqual(self.strict_ok(), (True, 'ok'))                      # a linha que casa os tres shas, das duas, abre
+        self.notes(v, k, '- outra linha qualquer'); self.assertTrue(self.strict_ok()[0])
+        wr(os.path.join(self.root, 'PREREG.md'), 'mais texto\n', 'a'); self.assertFalse(self.strict_ok()[0])                    # PREREG mudou: nao vale mais
+    def test_u2_matching_lines_allow_canary_and_phase2(self):
+        srv = self.ready()                                                                          # ready() usa o formato estrito
+        self.assertTrue(self.strict_ok()[0]); self.assertEqual(self.run_canary(srv), 0)
+        with self.patched(srv): self.assertEqual(self.run_cli('--phase', 'phase2', '--route-label', 'r', '--audited', '--limit-files', '1'), 0)
+    def test_u2_kryptos_c12_section10_line_format_is_accepted(self):
+        """a linha que a Kryptos propos para o 9f (REAUDITORIA c12, secao 10), com os 3 shas no meio de um texto longo, casa; a mesma com o sha do script antigo, nao."""
+        self.pipeline_ready(); pre = B.sha256_file(os.path.join(self.root, 'PREREG.md')); add = B.sha256_file(os.path.join(self.root, B.ADDENDUM_IN_FORCE)); me = B.sha256_file(B.__file__)
+        def line(who, script):
+            return ('- 2026-12-10 02:00 PT AUDITADO: Elyra %s, sha256 do PREREG.md completo com o 9e %s (inalterado) e do prereg_addenda/ADENDO_9f_BLC1.md %s (documento fora do PREREG.md); '
+                    'conferido em clone limpo do commit x. src/blc1_fetch.py %s (BLC1_FETCH_ATUAL; da65decc... REVOGADO). Ressalvas: (1) total "*". Auditoria externa, nao voto.' % (who, pre, add, script))
+        self.notes(line('Kryptos', me), line('Voynich', me)); self.assertTrue(self.strict_ok()[0])
+        self.notes(line('Kryptos', self.OLD_C12), line('Voynich', self.OLD_C12)); self.assertFalse(self.strict_ok()[0])
+        self.notes(line('Kryptos', me), line('Voynich', self.OLD_C12)); self.assertFalse(self.strict_ok()[0])
+    def test_u2_newer_addendum_in_folder_closes_gate(self):
+        self.pipeline_ready(); self.notes(*self.audit_lines()); self.assertTrue(self.strict_ok()[0])
+        wr(os.path.join(self.root, 'prereg_addenda', 'ADENDO_9g_BLC1.md'), 'adendo novo\n'); ok, why = self.strict_ok(); self.assertFalse(ok); self.assertIn('ADENDO_9g', why)
+        self.assertEqual(B.latest_addendum(self.root), 'prereg_addenda/ADENDO_9g_BLC1.md')
+    def test_u2_dry_run_reports_strict_gate_without_failing_on_missing_audit(self):
+        import contextlib, io
+        self.notes(*self.audit_lines_9e()); o = io.StringIO()
+        with contextlib.redirect_stdout(o): self.assertEqual(self.run_cli('--dry-run'), 0)         # falta de AUDITADO e informativa no dry-run (como antes)
+        self.assertIn('ESTRITO', o.getvalue()); self.assertIn('JUNTOS', o.getvalue())
+        self.notes(*self.audit_lines()); o = io.StringIO()
+        with contextlib.redirect_stdout(o): self.assertEqual(self.run_cli('--dry-run'), 0)
+        self.assertRegex(o.getvalue(), r'ESTRITO[^\n]*: ok')
+
+    # ---- U-5
+    def test_u5_docs_do_not_claim_tls_protects_the_data_path(self):
+        src = rd(B.__file__)
+        self.assertNotIn('TLS sempre verificado', src); self.assertIn('NAO protege o caminho real de dados', src)
+        import contextlib, io
+        self.notes(); o = io.StringIO()
+        with contextlib.redirect_stdout(o): self.assertEqual(self.run_cli('--dry-run'), 0)
+        self.assertIn('U-5', o.getvalue()); self.assertIn('http puro', o.getvalue()); self.assertIn('NAO protege', o.getvalue())
+        self.assertEqual(B.endpoint_of(self.plan[0]['url'])[0], '127.0.0.1')
 
 
 if __name__ == '__main__':
