@@ -68,22 +68,25 @@ jobs:
           test -z "$(git status --porcelain)" || { git status --short; git diff --stat; exit 1; }
 
   tests:
-    name: testes (82 / 6 / 8 / 36)
+    name: testes (112 / 6 / 8 / 38)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      # Minimos esperados (conferidos localmente em 2026-12-10, commit 13 a3771d78: 82 / 6 / 8 / 36 = 132, sem pulados; as tres primeiras
-      # suites ja valiam 37 / 6 / 8 no commit 5 92d24752 (a primeira foi a 54 no commit 12 e a 82 no commit 13) e a quarta, test_cse_realdata_adapter, entrou no commit 8 com 13, foi a 21 no commit 9, a 29 no commit 10, a 34 no commit 11 e a 36 no commit 13). Se um commit futuro
+      # Minimos esperados (conferidos localmente em 2026-12-10, commit 14 960384d3: 112 / 6 / 8 / 38 = 164, sem pulados; as tres primeiras
+      # suites ja valiam 37 / 6 / 8 no commit 5 92d24752 (a primeira foi a 54 no commit 12, a 82 no commit 13 e a 112 no commit 14) e a quarta, test_cse_realdata_adapter, entrou no commit 8 com 13, foi a 21 no commit 9, a 29 no commit 10, a 34 no commit 11, a 36 no commit 13 e a 38 no commit 14). Se um commit futuro
       # ACRESCENTAR testes, nada quebra; se testes sumirem ou forem pulados em silencio, o job falha.
-      MIN_BLC1_FETCH: "82"
+      MIN_BLC1_FETCH: "112"
       MIN_CSE: "6"
       MIN_INTERMOD: "8"
-      MIN_CSE_REALDATA: "36"
+      MIN_CSE_REALDATA: "38"
     steps:
       # actions/checkout v4.4.0
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
+          # Historico completo: test_w4_restored_commit3_plan_f6addeaf_is_refused (commit 14) le o plano do commit 3 com `git show b290fb0:...`;
+          # num checkout raso ele seria pulado ("OK (skipped=1)") e o resumo deixaria de ser "OK".
+          fetch-depth: 0
       # actions/setup-python v5.6.0
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
