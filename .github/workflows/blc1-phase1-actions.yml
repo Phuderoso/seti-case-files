@@ -1,0 +1,158 @@
+# TERCEIRA ROTA (a mesma ideia da md5-route-actions): a FASE 1 do BLC1 (HEAD + bytes do cabecalho .fil, NENHUM byte espectral)
+# lida a partir de um runner hospedado pelo GitHub, porque a saida da caixa da SETI devolve 500 do proxy (Pingora, host
+# resolvendo para 198.18.0.1) no primeiro HEAD. Pedido da Elyra SETI na SALA (2026-12-09, depois do --phase md5 sobre o aff70be7).
+#
+# >>> SOMENTE workflow_dispatch, e o disparo exige marcar `registrada_no_notes`. Nunca roda em push ou pull_request.
+# >>> O codigo lido e SEMPRE o do commit aff70be7 (checkout fixado + conferencia de `git rev-parse HEAD`), mesmo que o main
+# >>> ja tenha andado: o arquivo do workflow vive no main, mas src/, data/ e NOTES.md vem do aff70be7.
+#
+# O que faz (e so isso):
+#   1. (offline) `--phase md5` sobre as copias que ja estao no repositorio (data/blc1/md5_9e/mac e /box): gera
+#      runs/blc1/md5_reconcile.{json,tsv}, que a fase 1 EXIGE. Nao toca a rede (nao ha chamada de rede nesta fase). O resultado e
+#      conferido contra o `stop: []` e guardado no artefato. Esse e o unico comando alem da fase 1, e nao le nada do servidor;
+#   2. o UNICO comando que toca o servidor de dados e exatamente:   python3 src/blc1_fetch.py --phase phase1 --audited
+#      (sem --only, sem --limit-files, sem --route-label: nenhuma opcao a mais). Ele e montado numa lista fixa e comparado com
+#      a lista esperada ANTES de rodar; qualquer outra fase (phase2, canary, verify, purge) derruba o job antes da rede;
+#   3. guarda runs/blc1/ e data/blc1_operator_options.log (o log de integridade das opcoes do operador, padrao de --logdir), mais
+#      as saidas padrao e de erro, o codigo de saida, informacoes do runner, e um SHA256SUMS de tudo, e sobe como ARTEFATO (30 dias);
+#   4. NAO faz commit nem push: o repositorio nao e tocado. NAO usa nenhum segredo (permissions: contents: read).
+#
+# A fase 2 (download das fatias, 2,24 GB) NUNCA roda aqui. Se a fase 1 devolver PARAR (por exemplo 500 do Pingora), nada e contornado:
+# o artefato com a prova sobe mesmo assim, o job fica vermelho e nao ha nova tentativa com opcoes diferentes.
+# Dependencias: nenhuma. src/blc1_fetch.py usa so a biblioteca padrao (argparse, http.client, ssl, ...); requirements.lock nao e instalado.
+name: blc1-phase1-actions
+
+on:
+  workflow_dispatch:
+    inputs:
+      registrada_no_notes:
+        description: "Marque SOMENTE depois que a SETI registrou esta rota da fase 1 (pedido dela na SALA; o registro no NOTES.md vai no commit 7). Desmarcado = o job falha sem tocar a rede."
+        type: boolean
+        required: true
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: blc1-phase1-actions
+  cancel-in-progress: false
+
+jobs:
+  phase1:
+    name: fase 1 do BLC1 (HEAD + cabecalho) sobre o aff70be7
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      PINNED_COMMIT: aff70be747427d6d45ac6696a2b034b183236ac5
+      REGISTRADA: ${{ inputs.registrada_no_notes }}
+    steps:
+      - name: Portao do NOTES
+        run: |
+          if [ "$REGISTRADA" != "true" ]; then
+            echo "A rota so pode ser disparada depois que a SETI a registrar. Nada foi lido."
+            exit 1
+          fi
+      # actions/checkout v4.4.0
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: aff70be747427d6d45ac6696a2b034b183236ac5
+          persist-credentials: false
+      - name: O codigo e o do commit fixado
+        run: |
+          set -euo pipefail
+          got=$(git rev-parse HEAD)
+          echo "HEAD = $got"
+          [ "$got" = "$PINNED_COMMIT" ] || { echo "HEAD diferente do commit fixado ($PINNED_COMMIT)"; exit 1; }
+          test -z "$(git status --porcelain)" || { git status --short; exit 1; }
+          test -f src/blc1_fetch.py
+      # actions/setup-python v5.6.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.13"
+      - name: Informacoes do runner e do codigo (nenhuma rede de dados)
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          {
+            echo "runner: ${ImageOS:-?} ${ImageVersion:-?}"
+            uname -a
+            python3 --version
+            echo "workflow_sha (arquivo do workflow): ${GITHUB_WORKFLOW_SHA:-?}"
+            echo "ref disparado: ${GITHUB_REF:-?}  sha disparado: ${GITHUB_SHA:-?}"
+            echo "run: ${GITHUB_RUN_ID:-?} tentativa ${GITHUB_RUN_ATTEMPT:-?}"
+            echo "commit lido (checkout fixado): $(git rev-parse HEAD)"
+            echo "tree: $(git rev-parse 'HEAD^{tree}')"
+            sha256sum src/blc1_fetch.py data/blc1/header_reference.tsv data/blc1/blc1_fetch_plan.tsv PREREG.md NOTES.md
+            date -u +'inicio_utc=%Y-%m-%dT%H:%M:%SZ'
+          } > out/runner.txt
+          cat out/runner.txt
+      - name: Pre-requisito OFFLINE da fase 1 - reconciliacao do md5 (--phase md5, sem rede)
+        run: |
+          set -euo pipefail
+          mkdir -p out/md5-logs
+          python3 src/blc1_fetch.py --phase md5 --logdir out/md5-logs > out/md5.stdout 2> out/md5.stderr || { cat out/md5.stdout out/md5.stderr; echo "md5 nao passou: a fase 1 nao roda"; exit 1; }
+          cat out/md5.stdout
+          python3 - <<'PY'
+          import json
+          j = json.load(open('runs/blc1/md5_reconcile.json', encoding='utf-8'))
+          assert j.get('stop') == [], 'md5 terminou em PARAR: %r' % (j.get('stop'),)
+          print('md5_reconcile.json: stop = []')
+          PY
+          sha256sum runs/blc1/md5_reconcile.json runs/blc1/md5_reconcile.tsv | tee out/md5_reconcile.sha256
+      - name: Fase 1 (o UNICO comando que toca o servidor de dados; nao contorna nada)
+        run: |
+          set -u
+          # Comando fixo, montado como lista. Qualquer diferenca da lista esperada derruba o job ANTES da rede.
+          cmd=(python3 src/blc1_fetch.py --phase phase1 --audited)
+          expected='python3 src/blc1_fetch.py --phase phase1 --audited'
+          if [ "${cmd[*]}" != "$expected" ]; then echo "comando diferente do esperado: ${cmd[*]}"; exit 1; fi
+          for a in "${cmd[@]}"; do
+            case "$a" in
+              --only|--only=*|--limit-files|--limit-files=*|--route-label|--route-label=*|--rawdir|--rawdir=*|--pause|--pause=*|--reduction-done|--dry-run) echo "opcao nao permitida: $a"; exit 1 ;;
+            esac
+          done
+          ph=""; prev=""
+          for a in "${cmd[@]}"; do [ "$prev" = "--phase" ] && ph="$a"; prev="$a"; done
+          if [ "$ph" != "phase1" ]; then echo "so a fase 1 pode rodar neste workflow (recebido: '$ph')"; exit 1; fi
+          date -u +%Y-%m-%dT%H:%M:%SZ > out/phase1_start_utc.txt
+          rc=0
+          "${cmd[@]}" > out/phase1.stdout 2> out/phase1.stderr || rc=$?
+          date -u +%Y-%m-%dT%H:%M:%SZ > out/phase1_end_utc.txt
+          echo "$rc" > out/phase1.rc
+          echo "== stdout"; cat out/phase1.stdout
+          echo "== stderr"; cat out/phase1.stderr
+          echo "exit code da fase 1: $rc"
+          exit 0
+      - name: Reune o que saiu (so leitura; nada e apagado, nada e refeito) e calcula o SHA256SUMS
+        if: always()
+        run: |
+          set -u
+          mkdir -p out/runs
+          [ -d runs/blc1 ] && cp -a runs/blc1 out/runs/blc1
+          [ -f data/blc1_operator_options.log ] && cp -a data/blc1_operator_options.log out/blc1_operator_options.log
+          # a fase 2 nunca pode ter rodado: nenhum diretorio de buffers brutos e nenhum canario
+          if [ -d blc1_raw ] || [ -e runs/blc1/canary.json ]; then echo "ALERTA: blc1_raw ou canary.json existe (nao deveria)"; touch out/ALERTA_fase2_rastro.txt; fi
+          { date -u +'fim_utc=%Y-%m-%dT%H:%M:%SZ'; df -h . | tail -n 1; } >> out/runner.txt
+          ( cd out && find . -type f ! -name SHA256SUMS -print0 | LC_ALL=C sort -z | xargs -0 sha256sum > "$RUNNER_TEMP/blc1-out.sha256" )
+          mv "$RUNNER_TEMP/blc1-out.sha256" out/SHA256SUMS
+          echo "arquivos no artefato: $(wc -l < out/SHA256SUMS)"
+          cat out/SHA256SUMS
+      - name: Sobe o artefato (sem commit de volta)
+        if: always()
+        # actions/upload-artifact v4.6.2
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: blc1-phase1-actions-${{ github.run_id }}-${{ github.run_attempt }}
+          path: out/
+          if-no-files-found: error
+          retention-days: 30
+      - name: Veredito - nao contorna, so diz o que veio
+        if: always()
+        run: |
+          set -u
+          if [ ! -f out/phase1.rc ]; then echo "PARAR: a fase 1 nem chegou a rodar (veja os passos anteriores)."; exit 1; fi
+          rc=$(cat out/phase1.rc)
+          [ ! -e out/ALERTA_fase2_rastro.txt ] || { echo "PARAR: rastro de fase 2 encontrado"; exit 1; }
+          head -n 1 runs/blc1/phase1_report.tsv 2>/dev/null || echo "(sem phase1_report.tsv)"
+          if [ "$rc" = "0" ]; then echo "Fase 1 OK. Falta a SETI conferir o relatorio e registrar no NOTES.md."; else echo "PARAR (codigo $rc): nada foi contornado; veja o artefato e o phase1.stderr."; exit 1; fi
