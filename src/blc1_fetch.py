@@ -745,6 +745,7 @@ def phase_purge(args, root, net=None):
     print('purge: %d buffers brutos apagados; logs de integridade preservados' % n)
 
 ROUTE_LABEL_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$')
+OPERATOR_LOG = 'blc1_operator_options.log'   # log de integridade (so acrescimo) das opcoes do operador; em --logdir
 
 def check_operator_options(args, root):
     """9e (Q5 da Kryptos): registra os valores usados; --only so aceita roles que existem no plano; --limit-files >= 0;
@@ -759,8 +760,13 @@ def check_operator_options(args, root):
     if args.route_label and not ROUTE_LABEL_RE.match(args.route_label): raise Parar('--route-label invalido (use letras, digitos, . _ -, ate 64 caracteres)')
     args.only = only
     explor = bool(only) or bool(args.limit_files)
-    print('opcoes do operador: phase=%s only=%s limit_files=%s route_label=%r%s' % (args.phase, ','.join(sorted(only)) if only else 'todos', args.limit_files or 'sem limite', args.route_label,
-          '  => EXECUCAO EXPLORATORIA: nao entra no veredito (registrar no NOTES.md com motivo)' if explor else ''))
+    line = 'opcoes do operador: phase=%s only=%s limit_files=%s route_label=%r%s' % (args.phase, ','.join(sorted(only)) if only else 'todos', args.limit_files or 'sem limite', args.route_label,
+          '  => EXECUCAO EXPLORATORIA: nao entra no veredito (registrar no NOTES.md com motivo)' if explor else '')
+    print(line)
+    # Decisoes pos-auditoria do commit 4 (f): a mesma linha vai tambem para um log de integridade so de acrescimo (log_append),
+    # exceto em --dry-run, que nao escreve nenhum arquivo. Nome fora do padrao raw_buffers_blc1_*.sha256: verify/purge/retomada da fase 2 nao leem este arquivo.
+    if not args.dry_run and args.phase:
+        log_append(os.path.join(args.logdir, OPERATOR_LOG), '%s  %s' % (now_utc().isoformat().replace('+00:00', 'Z'), line))
     return explor
 
 

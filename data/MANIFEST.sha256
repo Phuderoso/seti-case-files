@@ -830,3 +830,6 @@ ce384dd6869ab019689db45b9e4f9bb0f8cc6d50a2db6e0a49b78a5d3af88962  data/blc1/md5t
 06044fdf3b47f89d2ccbc8dfdb040a26a029bea608021f774e6894c6a01cc51d  data/blc1/md5test/writeout.txt  # commit 4: teste md5 da Firefly
 4279c45275d72955faa3799d669aeb0be0546b199717d7d9b11f2544019847d3  tests/test_blc1_fetch.py  # commit 4: testes Q4 (200 em Range, Content-Range errado) acrescentados
 ae8547842033f64ef3b223ed76fecf54d4b1189daced7c656c5973308090454b  NOTES.md  # commit 4: secao Lacunas BLC1
+da65decc85d203d40ad52bdafa452bda0951213910f67c778bebea3ad0665a6e  src/blc1_fetch.py  # commit 5: opcoes do operador tambem no log de integridade blc1_operator_options.log
+ea02b2908546645d59581c827908b1fd3bfc0d92f8462232c320bad4ff1655bd  tests/test_blc1_fetch.py  # commit 5: test_operator_flags_reach_integrity_log
+35ed98d19d0e50f28c1d14abadde15b1b496168cce1b48994da6169e5a4881a5  NOTES.md  # commit 5: Decisoes pos-auditoria do commit 4 e rota md5

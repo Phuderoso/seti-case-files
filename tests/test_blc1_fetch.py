@@ -396,5 +396,26 @@ class T9e(_Base):
         un = B.recheck_header_reference(self.root)
         self.assertEqual(len(un), 1)
 
+    def test_operator_flags_reach_integrity_log(self):
+        """Decisoes pos-auditoria do commit 4 (f): a linha 'opcoes do operador' (phase, --only, --limit-files, --route-label, marca EXPLORATORIA)
+        vai tambem para o log de integridade so de acrescimo <logdir>/blc1_operator_options.log; --dry-run nao escreve."""
+        logp = os.path.join(self.logdir, B.OPERATOR_LOG)
+        self.assertFalse(B.OPERATOR_LOG.startswith('raw_buffers_blc1_'))          # verify/purge nao leem este log
+        self.assertEqual(self.run_cli('--dry-run', '--only', 'cadenceA'), 0)
+        self.assertFalse(os.path.exists(logp))                                   # dry-run: nenhum arquivo escrito
+        self.run_cli('--phase', 'md5')                                           # offline; resultado (PARAR ou nao) nao importa aqui
+        self.assertTrue(os.path.exists(logp))
+        l1 = open(logp, encoding='utf-8').read().splitlines(); self.assertEqual(len(l1), 1)
+        self.assertIn('opcoes do operador: phase=md5 only=todos limit_files=sem limite route_label=', l1[0])
+        self.assertNotIn('EXPLORATORIA', l1[0])
+        self.run_cli('--phase', 'md5', '--only', 'cadenceA', '--limit-files', '1', '--route-label', 'rota-teste')
+        l2 = open(logp, encoding='utf-8').read().splitlines()
+        self.assertEqual(len(l2), 2); self.assertEqual(l2[0], l1[0])               # so acrescimo: a linha anterior fica intacta
+        self.assertIn("phase=md5 only=cadenceA limit_files=1 route_label='rota-teste'", l2[1])
+        self.assertIn('EXECUCAO EXPLORATORIA', l2[1])
+        self.assertRegex(l2[1], r'^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z  opcoes do operador: ')
+        self.assertEqual(self.run_cli('--phase', 'md5', '--only', 'nao_existe'), 3)   # opcao invalida: PARAR antes, nada acrescentado
+        self.assertEqual(len(open(logp, encoding='utf-8').read().splitlines()), 2)
+
 if __name__ == '__main__':
     unittest.main(verbosity=1)
