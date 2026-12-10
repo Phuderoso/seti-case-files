@@ -4,3 +4,4 @@ __pycache__/
 *.h5
 *.fil
 data/raw_tmp/
+blc1_raw/

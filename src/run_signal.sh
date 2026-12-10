@@ -1,7 +1,7 @@
 #!/bin/sh
 # uso: run_signal.sh SIG snippetdir seed_inj drift_hz_s  -> turbo principal, eventos, rotulagens, injecao
 # A deriva de injecao (4o argumento) e OBRIGATORIA: nao ha valor padrao (ver CORRECTIONS.md C1 e C5).
-cd /workspace/seti; S=$1; D=$2; SEED=$3; DRIFT=$4
+cd "$(dirname "$0")/.." || exit 1; S=$1; D=$2; SEED=$3; DRIFT=$4
 if [ $# -lt 4 ] || [ -z "$DRIFT" ]; then
   echo "erro: falta a deriva de injecao (4o argumento, Hz/s). Este script nao tem valor padrao: passe a deriva do sinal explicitamente, p.ex. a deriva da Tabela 1 lida de FILES.md." >&2
   echo "uso: run_signal.sh SIG snippetdir seed_inj drift_hz_s" >&2

@@ -791,3 +791,18 @@ d854b4814527a809eb26b66a0050afe6e299a0e5b8d51f76c2558eed8d27f8b0  PREREG.md  # A
 c945c01eed351691eacc0e5c4d93ec008501e75a307e21660d8d2399743b5a5d  prereg_addenda/ADENDO_9b_BLC1.md
 37ce79eb3bbe775031256e03bd5cf8d6d6d74c31fca54ba21846459847425864  PREREG.md  # Adendo 9c BLC1 auditoria Kryptos 2026-12-09 21:04 PT
 fbd8d5a16b389fba0d9d78d62546d8136d21b93f65736ff6854b49cdc6567361  prereg_addenda/ADENDO_9c_BLC1.md
+f1a2066f6c4dfca6ee90eeda54c16b9a96dcf67a1f02193d3eea61acb17be38f  PREREG.md  # Adendo 9d BLC1 auditoria Kryptos 2026-12-09 21:23 PT
+02db3148e9ddf8cdd633a0e476e41529076d503f34484db611ee34cfa802e3a1  prereg_addenda/ADENDO_9d_BLC1.md
+f6addeaf4f97a74d84eeb077eeab220ba59ef7e4a715bfef4ed338db7118ee06  data/blc1/blc1_fetch_plan.tsv  # BLC1 plano de leitura, antes dos dados
+1a2a1f923a8ff230d5cac073479635ab34f81a633f9687232e079709853a9b75  data/blc1/header_reference.tsv  # BLC1 referencia de cabecalho 9d.3, antes dos dados
+82fd811c95d898338feb351750e40d78fa9a83a94a413820efe88b74d31beb07  src/blc1_fetch.py  # BLC1 ferramenta de leitura, antes dos dados
+eb37d9d4c8f877c532c4284be6db472a55842f46ce10d28fbb6f9a90d2d2bd1b  src/intermod_pair_fil.py  # BLC1 intermodulacao item 7d, antes dos dados
+9ab9cee8f20770d9c9d6340b7b4b4ffd56f86e68af40d17f49099a63c4824379  src/build_blc1_plan.py
+596ad96f0e673c0045f59edb2199484e364462272d37a254a0aad2f2cb4173e7  data/blc1/api_saved/api_resp_1.json.txt
+844090e9d3f2fb60e213d135cff5673e6c00b93aa49fca4f1d4ee4a8671eee92  data/blc1/api_saved/api_resp_may3_4.json.txt
+53b8218d00901ff495ae72f58f42605c03a9082cb8e83d82f851530f89542ef5  tests/test_blc1_fetch.py
+5cc48a5790d319a83fbbb3ca8f5b44a9d85d266ef9d989a6c0829d0e8a42914a  tests/test_intermod_pair_fil.py
+6b8e6583450c46c924ced9d517b654df84524be9166d19ccc347b4bc1c4a278d  FILES.md  # regenerado por src/gen_files_md.py (C7)
+db4110fedcd30e90cb977635afbeecab9698dac91093bdcfc6a2cee0c30791d9  src/gen_files_md.py  # C7
+9d102f90a0764c84706f581bc18c3b078e03fe902b1cf3906bcb784498566a74  src/run_signal.sh  # C7 caminho relativo
+f9e172dbda4adcafa4b918b1c197fea8fbd5a5dc10f6e9c821d3597d5ed83213  src/guarded_read.sh  # C7 caminho relativo

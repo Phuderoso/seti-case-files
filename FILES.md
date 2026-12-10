@@ -112,7 +112,7 @@ Tamanhos: Content-Length via HEAD (exatos, bytes). As URLs dos ON vêm de consul
 | 57522_13197 | HIP56802 | MLc6 | 92.0 | 85.6 |
 | **TOTAL (6 cadences × 6 arquivos = 36)** | | | **556.5** | **518.3** |
 
-Disco livre em /workspace hoje: ~51 GB. **Um único cadence inteiro (~92 GB) já NÃO cabe**; o total (0.56 TB) está fora de questão. Portanto download de arquivo inteiro está descartado.
+Disco livre na máquina da casa na época: ~51 GB. **Um único cadence inteiro (~92 GB) já NÃO cabe**; o total (0.56 TB) está fora de questão. Portanto download de arquivo inteiro está descartado.
 
 ## 4. Alternativa mínima: leitura parcial por HTTP range (verificada nos metadados)
 

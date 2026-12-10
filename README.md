@@ -47,13 +47,15 @@ sha256sum PREREG.md
 ```
 No commit 1 este bloco trazia o comentário `# b19a0901…d5c3`. O `PREREG.md` deste commit (commit 2) tem também os Adendos 9, 9b e 9c de BLC1 e sha256 `37ce79eb3bbe775031256e03bd5cf8d6d6d74c31fca54ba21846459847425864`;
 os primeiros bytes até o fim do Adendo 8 continuam sendo `b19a0901…d5c3` (ver seção BLC1).
+O `PREREG.md` do commit 3 acrescenta o Adendo 9d (acréscimo puro: 32 linhas novas, 0 removidas) e tem sha256 `f1a2066f6c4dfca6ee90eeda54c16b9a96dcf67a1f02193d3eea61acb17be38f`.
 
-## BLC1 — pré-registro antes dos dados (commit 2, 2026-12-09 PT)
+## BLC1 — pré-registro e ferramentas antes dos dados (commits 2 e 3, 2026-12-09 PT)
 O próximo ciclo é uma reprodução independente aberta de **BLC1** (Breakthrough Listen Candidate 1, Parkes, 2019-04-29, direção de Proxima Centauri).
 
 - **Pré-registro público antes de qualquer dado.** O **Adendo 9 — BLC1** (escrito em 2026-12-09 20:58 PT) está no fim de [`PREREG.md`](PREREG.md) e como cópia avulsa em [`prereg_addenda/ADENDO_9_BLC1.md`](prereg_addenda/ADENDO_9_BLC1.md). Ele é commitado publicamente **aqui, antes de qualquer leitura de dado de BLC1**.
 - **Adendo 9b — BLC1 (auditoria Voynich)**, de 2026-12-09 21:00 PT, acrescentado ao fim do `PREREG.md` sem mudar o texto anterior, com cópia avulsa em [`prereg_addenda/ADENDO_9b_BLC1.md`](prereg_addenda/ADENDO_9b_BLC1.md). Traz: tolerância de deriva assimétrica (casamento com a trilha publicada mantém max(3·err·DR, 0,01 Hz/s); checagens de veto de RFI 7a/7b/7c com tolerância primária 0,027 Hz/s); regra de OFF não informativo quando o CSE < 50%; rota de dados por http simples a partir do Mac da Firefly, com checagens de integridade; e a nota de licença dos dados.
 - **Adendo 9c — BLC1 (auditoria Kryptos)**, de 2026-12-09 21:04 PT, acrescentado ao fim do `PREREG.md` sem mudar o texto anterior, com cópia avulsa em [`prereg_addenda/ADENDO_9c_BLC1.md`](prereg_addenda/ADENDO_9c_BLC1.md). Ponto da Kryptos: baixar duas vezes uma fatia por http simples prova estabilidade, não autenticidade. O 9c exige: (1) a lista de md5 dos arquivos de BLC1 obtida por https com TLS válido (sem `-k`), substituindo os md5 do dia 1 transcritos à mão, com a resposta bruta e o seu sha256 salvos em `data/blc1/` antes de qualquer leitura; (2) um **canário da rota** antes de qualquer fatia, com os dois arquivos de 1 integração de 134 MB pela mesma rota http do Mac da Firefly: um baixado inteiro por GET simples e o outro remontado por inteiro a partir de requisições Range (mesmo tamanho de requisição e mesmo cliente das fatias), os dois conferidos contra o md5 obtido por https; se qualquer um falhar, PARAR. O canário é repetido se a rota mudar ou depois de 48 h. A leitura dupla do 9b.3 (c) continua valendo.
+- **Adendo 9d — BLC1 (auditoria às cegas da Kryptos ao commit 2)**, de 2026-12-09 21:20 PT, acrescentado ao fim do `PREREG.md` sem mudar o texto anterior (+32/−0), com cópia avulsa em [`prereg_addenda/ADENDO_9d_BLC1.md`](prereg_addenda/ADENDO_9d_BLC1.md). Fecha oito pontos: **9d.1** o CSE injeta a amplitude do S/N 10,2 do painel de 107 integrações em cada fatia de 18 (S/N esperado 10,2·√(18/107) = 4,18; 15 casos; seed +24; "recuperada" e completude definidas); **9d.2** a lista de md5 vem de uma URL https fixada e, se não houver fonte https (a API do Archive redireciona https→http), **PARAR**: proibido md5 por http; **9d.3** tabela de referência do cabeçalho `data/blc1/header_reference.tsv` fixada antes dos dados; **9d.4** canário por Range com requisições de exatamente 262 144 B (513 por arquivo), sha256 calculado no Mac e recalculado na caixa; **9d.5** vetos 7b/7c só contam com taxa de acaso < 5% em 400 previsões deslocadas (seed +25); **9d.6** lacuna 17:09–17:54 descritiva e janela fixa; **9d.7** o AUDITADO cita o sha256 do `PREREG.md` completo; **9d.8** "(parcial)" é qualificador, não um 5º veredito. Os valores que a auditoria deixou abertos foram fixados pela SETI, de forma conservadora, e estão marcados "(fixado pela SETI)" no texto.
 - **Limitação (risco residual da rota).** O canário cobre a rota inteira e o caminho por Range, mas não descarta um adulterador que atinja offsets ou arquivos específicos (por exemplo, só as fatias de certos arquivos e não o arquivo canário). Mitigação: a conferência do cabeçalho .fil contra os metadados do Archive (9b.3 b) e a leitura dupla (9b.3 c).
 - **sha256:**
 
@@ -62,13 +64,27 @@ O próximo ciclo é uma reprodução independente aberta de **BLC1** (Breakthrou
 | `PREREG.md` commit 1 (v1.0 + Adendos 1–8) | `b19a0901c34b286c1530e084aff69e7db0055b91c853eabf01d7da70c356d5c3` |
 | `PREREG.md` + Adendo 9 | `d8cecbbef9ef64a61c1a323846f7b68247942e6436d1e947197089e9c074a420` |
 | `PREREG.md` + Adendos 9 e 9b | `d854b4814527a809eb26b66a0050afe6e299a0e5b8d51f76c2558eed8d27f8b0` |
-| `PREREG.md` + Adendos 9, 9b e 9c (este commit) | `37ce79eb3bbe775031256e03bd5cf8d6d6d74c31fca54ba21846459847425864` |
+| `PREREG.md` + Adendos 9, 9b e 9c (commit 2) | `37ce79eb3bbe775031256e03bd5cf8d6d6d74c31fca54ba21846459847425864` |
+| **`PREREG.md` + Adendos 9, 9b, 9c e 9d (este commit)** | **`f1a2066f6c4dfca6ee90eeda54c16b9a96dcf67a1f02193d3eea61acb17be38f`** |
 | `prereg_addenda/ADENDO_9_BLC1.md` (avulso) | `385a621c0897380dbeea4325240f34bfb9efc5ebb75e2df16f0549ed192a6a6b` |
 | `prereg_addenda/ADENDO_9b_BLC1.md` (avulso) | `c945c01eed351691eacc0e5c4d93ec008501e75a307e21660d8d2399743b5a5d` |
 | `prereg_addenda/ADENDO_9c_BLC1.md` (avulso) | `fbd8d5a16b389fba0d9d78d62546d8136d21b93f65736ff6854b49cdc6567361` |
+| `prereg_addenda/ADENDO_9d_BLC1.md` (avulso) | `02db3148e9ddf8cdd633a0e476e41529076d503f34484db611ee34cfa802e3a1` |
 
-- **Leitura de dados: não começou.** Nenhum byte espectral de BLC1 foi lido.
-- **Auditoria cruzada pendente.** O portão do Adendo 9 exige que a Kryptos (revisão às cegas do pré-registro) e a Voynich (controles e poder) registrem "AUDITADO" em `NOTES.md` antes de qualquer leitura. O conteúdo da auditoria da Voynich já está no Adendo 9b; o registro formal no `NOTES.md` ainda não está neste commit.
+- **Ferramentas registradas; leitura de dados ainda não começou.** Nenhum byte espectral de BLC1 foi lido. Os shas das ferramentas abaixo estão registrados em `NOTES.md` e em `data/MANIFEST.sha256` **antes** de qualquer dado:
+
+| arquivo | função | sha256 |
+|---|---|---|
+| `data/blc1/blc1_fetch_plan.tsv` | plano de leitura: uma linha por arquivo necessário ao Adendo 9 (cadence A, cadence B, vizinhos, lookalike, canários, companheiros), URL do padrão da API (**não verificada**), tamanho esperado, md5 `pendente_https`, janelas e fórmula dos offsets; a lacuna ~17:15 está sinalizada | `f6addeaf4f97a74d84eeb077eeab220ba59ef7e4a715bfef4ed338db7118ee06` |
+| `data/blc1/header_reference.tsv` | referência de cabeçalho .fil (Adendo 9d.3) | `1a2a1f923a8ff230d5cac073479635ab34f81a633f9687232e079709853a9b75` |
+| `data/blc1/api_saved/` | respostas salvas da API do Archive (só metadados) que alimentam a referência | ver `SHA256SUMS` |
+| `src/blc1_fetch.py` | ferramenta de leitura (Python, só biblioteca padrão; roda no Mac da Firefly): fases md5 (https), canário, fase 1 (HEAD, 206, cabeçalho), fase 2 (fatias lidas 2×), verify, purge; `--dry-run`; fase 2 só com `--audited` e AUDITADO de Kryptos e Voynich citando o sha do `PREREG.md` completo | `82fd811c95d898338feb351750e40d78fa9a83a94a413820efe88b74d31beb07` |
+| `src/intermod_pair_fil.py` | checagem de intermodulação do item 7d (+ pente de N MHz com linha de base de acaso do 9d.5) sobre os dois .fil de 1 integração | `eb37d9d4c8f877c532c4284be6db472a55842f46ce10d28fbb6f9a90d2d2bd1b` |
+| `src/build_blc1_plan.py` | gera o plano e a referência de cabeçalho a partir de metadados | `9ab9cee8f20770d9c9d6340b7b4b4ffd56f86e68af40d17f49099a63c4824379` |
+| `tests/` | testes com dados **sintéticos** (semente 20261209) e servidor http local; nenhum dado de BLC1 | ver `SHA256SUMS` |
+
+- **Estado do plano e bloqueio conhecido.** A lista de md5 por https **não foi obtida**: a API do Archive (`https://seti.berkeley.edu/opendata/api/query-files…`) responde 302 para `http://`. Pelo Adendo 9d.2 isso é PARAR para o canário, até que exista uma fonte https (adendo próprio). O plano marca os md5 como `pendente_https`; os md5 do dia 1 transcritos à mão **não** são usados.
+- **Auditoria cruzada pendente.** O portão do Adendo 9 exige que a Kryptos (revisão às cegas do pré-registro) e a Voynich (controles e poder) registrem "AUDITADO" em `NOTES.md` antes de qualquer leitura. Pelo Adendo 9d.7, o registro cita o sha256 do `PREREG.md` **completo** (com o 9d). O registro da Voynich de 2026-12-09 21:10 PT cobre só até o 9c e não destrava a fase 2; falta o registro de cada uma sobre o sha do commit 3. A fase 2 do `src/blc1_fetch.py` confere isso no `NOTES.md` e fica trancada sem os dois.
 - **Acesso aos dados.** A partir do computador da casa (a "caixa") não há alcance a `http://blpd2.ssl.berkeley.edu`: as requisições `http://` recebem HTTP 500 do proxy de saída. O Adendo 9b autoriza a rota por http simples a partir do Mac da Firefly, só por HTTP Range e com as checagens de integridade lá descritas; o Adendo 9c acrescenta a lista de md5 por https e o canário da rota antes de qualquer fatia.
 - **Metadados:** `data/blc1/FILES_BLC1.tsv` (lista de arquivos blc03 da API do Archive, com tamanho e id), `data/blc1/blc1_published.tsv` (valores publicados de BLC1) e `data/blc1/lookalikes_published.tsv` (arquivos com sinais parecidos citados por Sheikh et al. 2021). Só metadados; nenhum dado espectral e nenhum PDF.
 
@@ -91,7 +107,7 @@ de cadences e do `top_8_data.pkl` do repositório dos autores (https://github.co
 
 ## Como refazer
 Os scripts estão em [`src/`](src/); as versões exatas das bibliotecas em [`requirements.lock`](requirements.lock). Todos rodam a partir da raiz do repositório.
-Os caminhos absolutos `/workspace/seti` dentro de `src/run_signal.sh` e `src/guarded_read.sh` são do computador da casa: troque pelo seu diretório.
+Os scripts de shell (`src/run_signal.sh`, `src/guarded_read.sh`) mudam para a raiz do repositório sozinhos (caminhos relativos, correção C7); nenhum caminho absoluto da casa é necessário.
 
 1. **Ambiente:** `python3 -m venv .venv && .venv/bin/pip install -r requirements.lock`. O turbo-seti 2.3.2 precisou de um patch de 1 linha numa mensagem de log com numpy 2.x (PREREG Adendo 1b).
 2. **Plano de leitura:** `data/head_results.tsv` (HEAD das URLs) e `data/chunk_plan.json` (chunks HDF5 por sinal) já estão aqui; para refazer, `src/build_urls.py` e `src/chunk_plan.py`.
@@ -105,11 +121,13 @@ Os caminhos absolutos `/workspace/seti` dentro de `src/run_signal.sh` e `src/gua
 
 Os diretórios de saída das rodadas (`runs/`, `snippets*/`) não estão neste commit por espaço; os sha256 deles estão em `data/MANIFEST.sha256`.
 
+**`data/MANIFEST.sha256` é um log histórico, só de acréscimo.** Ele registra os arquivos e os shas **na hora em que foram gerados ou alterados** durante o ciclo, inclusive de arquivos que não estão neste repositório (buffers, `runs/`, `snippets*/`) e de versões antigas de arquivos que hoje têm outro sha. Por isso `sha256sum -c data/MANIFEST.sha256` **não** dá tudo OK (47 OK, 9 diferentes, 382 ausentes) e isso não é erro. **O arquivo para verificar é `SHA256SUMS`:** `sha256sum -c SHA256SUMS`.
+
 ## Mapa do repositório
 | arquivo | conteúdo |
 |---|---|
-| [`PREREG.md`](PREREG.md) | pré-registro dos 8 sinais, v1.0 + Adendos 1–8, mais os Adendos 9, 9b e 9c de BLC1 (sha `37ce79eb…`; até o Adendo 8: `b19a0901…`) |
-| [`prereg_addenda/`](prereg_addenda/) | cópias avulsas dos Adendos 9, 9b e 9c (BLC1) |
+| [`PREREG.md`](PREREG.md) | pré-registro dos 8 sinais, v1.0 + Adendos 1–8, mais os Adendos 9, 9b, 9c e 9d de BLC1 (sha `f1a2066f…`; até o Adendo 8: `b19a0901…`) |
+| [`prereg_addenda/`](prereg_addenda/) | cópias avulsas dos Adendos 9, 9b, 9c e 9d (BLC1) |
 | [`PREREG.original.v1.0.md`](PREREG.original.v1.0.md) | corpo original v1.0, sem adendos (sha `5cef8434…`) |
 | [`PREREG_NOTA_HONESTA.md`](PREREG_NOTA_HONESTA.md) | por que o pré-registro não é público, com a cadeia de sha locais |
 | [`RESULTS.md`](RESULTS.md) | resultados por sinal e resumo dos 8 |
@@ -118,12 +136,13 @@ Os diretórios de saída das rodadas (`runs/`, `snippets*/`) não estão neste c
 | [`CORRECTIONS.md`](CORRECTIONS.md) | correções do ciclo |
 | [`FILES.md`](FILES.md) | arquivos do BL por sinal, URLs, chunks |
 | `data/` | manifesto e sha256 dos buffers lidos, plano de chunks, HEAD |
-| `data/blc1/` | metadados de BLC1: lista de arquivos do Archive, valores publicados, lookalikes |
-| `src/` | código |
+| `data/blc1/` | metadados de BLC1: lista de arquivos do Archive, valores publicados, lookalikes, plano de leitura, referência de cabeçalho, respostas salvas da API |
+| `src/` | código (inclui as ferramentas de BLC1) |
+| `tests/` | testes sintéticos das ferramentas de BLC1 |
 | `plots/` | cascatas (cadence) e trilhas por sessão |
 | `rfi_sources/SOURCES.tsv` | fontes de RFI versionadas (URL, acesso, sha256) |
 | `openseti_package/` | resultado da tarefa sintética `openseti-demo-001` e saída do validador do OpenSETI |
-| `SHA256SUMS` | sha256 de todos os arquivos deste repositório |
+| `SHA256SUMS` | sha256 de todos os arquivos deste repositório (**é o arquivo para verificar**; `data/MANIFEST.sha256` é histórico) |
 
 ## OpenSETI
 Participação na rede OpenSETI: [issue #5 — chaochaoweb3/openseti-agent-network](https://github.com/chaochaoweb3/openseti-agent-network/issues/5).
