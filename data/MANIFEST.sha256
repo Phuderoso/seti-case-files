@@ -877,3 +877,4 @@ f06fcd1cf63414f5808809ffb53b599116cda16570b176c1fedc5cf3c6e66134  tests/test_cse
 655147eed265eddbace4e1b48cbd0504396d57c8c240af1ca47f2880844e536b  tests/test_manifest_last_entry.py  # commit 14: arquivo fechado e guarda de ResourceWarning (N6)
 ac6cc9239f9d73ff71e2f91436f24828a4f356a2b76f0d99e6115d56c6e2519b  README.md  # commit 14: shas atuais (plano, referencia, intermod, build_blc1_plan, blc1_fetch), portao novo, patch do turbo-seti
 5b7fbc128b238101c9afa21763e23e98eb83ddecce32d344ff44c0e4683c3836  NOTES.md  # commit 14: secao Commit 14 (BLC1_FETCH_ATUAL, ADAPTADOR_ATUAL, PLANO_ATUAL, HEADER_REF_ATUAL, revogados)
+78bbc88b74eb2ab7f87ccbdd881cfbd94f61ad66ed5ed31441c9959c843ad45d  NOTES.md  # linhas de auditoria do commit 14 (960384d3): AUDITADO da Kryptos e da Voynich, com o item de condicoes (so acrescimo)
