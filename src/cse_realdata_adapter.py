@@ -32,6 +32,12 @@ Commit 9 (auditoria da Kryptos do commit 8, notas N-1, N-2, N-4; decisoes da SET
         turboSETI (comp_stats) e S/N do hit do turboSETI; a amplitude continua a do PREREG (Frame.noise_std). Rodada real so com a
         linha FAIXA_SNR_EFETIVO_CSE registrada no NOTES (senao PARAR, exit 3)                                          -> robust_sigma(), turbo_snr_eff(), snr_range()
   N-4 NaN/Inf numa fatia real ou na copia injetada => PARAR (exit 3); nunca vira "nao recuperada"                        -> validate_inputs(), inject_case()
+Commit 10 (re-auditoria da Kryptos do commit 9, notas R-2 a R-6; decisoes da SETI no NOTES, secao Commit 10):
+  R-3 faixa aceita do S/N efetivo = percentis 2,5-97,5 de 200 fatias sinteticas (src/make_snr_range.py, so sintetico), na linha
+        FAIXA_SNR_EFETIVO_CSE do NOTES; caso fora da faixa = sinalizado; mais de 3 dos 15 fora => veredito com "(parcial)" e o motivo
+        (descritivo: a contagem de recuperadas e a completude nao mudam)                                                   -> snr_partial(), run()
+  R-5 integracao zerada ou de variancia nula (ou ~0 frente a mediana das outras) numa fatia real => PARAR (exit 3)         -> check_integrations(), validate_inputs(), inject_case()
+  R-2 diagnostico (so registro): por caso, hits com deriva de BLC1 a <= 500 Hz FORA da mascara publicada                    -> shifted_blc1_hits()
 
 Saidas (deterministicas; sem horario, sem caminho absoluto): <outdir>/cse_real_results.json, <outdir>/cse_real_cases.tsv e
 <outdir>/cse_real_outputs.sha256. As opcoes do operador vao, com horario UTC, para <outdir>/cse_real_operator_options.log (so acrescimo).
@@ -71,6 +77,9 @@ SNR_RANGE_KEY = 'FAIXA_SNR_EFETIVO_CSE'           # N-2: linha do NOTES (inicio 
 SNR_RANGE_RE = re.compile(r'^%s:\s*min=(\d+(?:\.\d+)?)\s+max=(\d+(?:\.\d+)?)\s*$' % SNR_RANGE_KEY)
 ROBUST_MEDFILT = 1001                            # N-2: mediana movel (canais) que tira a forma da banda antes do MAD
 MAD_TO_SIGMA = 1.4826                            # N-2: MAD -> sigma de gaussiana
+SNR_OUT_MAX = 3                                  # R-3: mais de 3 dos 15 casos fora da faixa => "(parcial)" (descritivo)
+ZERO_VAR_REL = 1e-6                              # R-5: desvio da integracao <= 1e-6 x mediana dos desvios das outras => PARAR
+SHIFT_RANGE_HZ = 500.0                           # R-2: distancia maxima (Hz) da borda da mascara de BLC1 para listar um hit deslocado
 WORDING = 'medida de completude do CSE (injecao sintetica sobre dado real); nao e busca de sinal e nao e deteccao'
 
 
@@ -278,8 +287,10 @@ def validate_inputs(root, rawdir, logdir, phase1_path, md5rec_path):
             if not os.path.exists(p): raise Parar('%s ausente em --rawdir' % rel)
             if os.path.getsize(p) != BYTES_PER_INT: raise Parar('%s com %d B (esperado %d)' % (rel, os.path.getsize(p), BYTES_PER_INT))
             if sha256_file(p) != sha: raise Parar('%s: sha256 diverge do log da fase 2' % rel)
-            nbad = int((~np.isfinite(np.fromfile(p, dtype='<f4'))).sum())
+            x = np.fromfile(p, dtype='<f4')
+            nbad = int((~np.isfinite(x)).sum())
             if nbad: raise Parar('%s: %d valores NaN/Inf (N-4): PARAR, nunca "nao recuperada"' % (rel, nbad))
+            check_integrations(x, rel)                                                  # R-5: integracao zerada/variancia nula => PARAR
             ints[i] = p
         info[n] = dict(stem=stem, hdr=hdr, lo=lo, fch1_win=hdr['fch1'] + hdr['foff'] * lo, foff=hdr['foff'], ints=ints,
                        log_sha256=sha256_file(logp), utc_start=r['utc_start'])
@@ -287,6 +298,23 @@ def validate_inputs(root, rawdir, logdir, phase1_path, md5rec_path):
 
 
 # ---------------------------------------------------------------- injecao / avaliacao
+def check_integrations(arr, label):
+    """R-5 (commit 10): PARAR (exit 3) se alguma integracao (linha) for zerada ou de variancia nula (todos os valores iguais), ou se
+    o desvio dela for <= 1e-6 x a mediana dos desvios das integracoes da fatia. Um 1-D e tratado como uma integracao so (so o teste
+    de valores iguais). Nunca vira \"nao recuperada\"."""
+    a = np.asarray(arr, dtype='f8')
+    if a.ndim == 1: a = a[None, :]
+    sd = a.std(axis=1)
+    for i in range(a.shape[0]):
+        if not (a[i] != a[i, 0]).any():
+            raise Parar('%s: integracao %d zerada ou de variancia nula (todos os valores iguais a %r) (R-5): PARAR' % (label, i, float(a[i, 0])))
+    if a.shape[0] > 1:
+        med = float(np.median(sd))
+        for i in range(a.shape[0]):
+            if sd[i] <= ZERO_VAR_REL * med:
+                raise Parar('%s: integracao %d com desvio %.3g <= %g x mediana %.3g (R-5): PARAR' % (label, i, sd[i], ZERO_VAR_REL, med))
+
+
 def slice_header(on, i0):
     """cabecalho SIGPROC da sub-banda: fch1/foff/tsamp/tstart da fase 1 (janela W1); demais campos iguais aos do CSE sintetico."""
     h = on['hdr']
@@ -303,6 +331,7 @@ def inject_case(path, on, i0, i1, drift):
     if real.shape != (C.N_SLICE, NWIN): raise Parar('fatia com forma %r' % (real.shape,))
     nbad = int((~np.isfinite(real)).sum())
     if nbad: raise Parar('fatia %s %d-%d com %d valores NaN/Inf (N-4): PARAR, nunca "nao recuperada"' % (on['stem'], i0, i1, nbad))
+    check_integrations(real, '%s %d-%d' % (on['stem'], i0, i1))                         # R-5 (inclui a mediana dos desvios da fatia)
     hb = slice_header(on, i0)
     with open(path, 'wb') as f:
         f.write(hb); real.tofile(f)
@@ -316,7 +345,7 @@ def inject_case(path, on, i0, i1, drift):
     if not fr.ascending:
         d = d[:, ::-1]
     nbad = int((~np.isfinite(d)).sum())
-    if nbad or not np.isfinite(sigma) or not np.isfinite(amp):
+    if nbad or not np.isfinite(sigma) or not np.isfinite(amp) or sigma <= 0:
         raise Parar('copia injetada %s %d-%d com %d valores NaN/Inf (sigma %r) (N-4): PARAR' % (on['stem'], i0, i1, nbad, sigma))
     with open(path, 'wb') as f:
         f.write(hb); d.astype('<f4').tofile(f)
@@ -368,6 +397,30 @@ def false_alarms(hits, f_inj, drift, offsets, rng_MHz, masks):
         if _masked_by(f, masks): n_mask += 1; continue
         n_ok += 1; n_fa += int(C.evaluate(hits, f, drift)[0])
     return dict(null_evaluable=n_ok, null_matches=n_fa, null_out_of_window_indeterminado=n_out, null_masked_indeterminado=n_mask)
+
+
+def shifted_blc1_hits(hits, blc1_mask, drift):
+    """R-2 (commit 10, so registro; nao entra em classify): hits do turboSETI com deriva compativel com a de BLC1 (|d - d_inj| <=
+    C.DRIFT_TOL) que ficam FORA da mascara publicada (blc1_mask = (nome, lo, hi) de mask_intervals) mas a <= 500 Hz da borda dela:
+    um possivel 'BLC1 deslocado' que a mascara nao cobre. Devolve lista ordenada por frequencia."""
+    _, lo, hi = blc1_mask; out = []
+    for h in hits:
+        f = h['freq_MHz']
+        if lo <= f <= hi or abs(h['drift'] - drift) > C.DRIFT_TOL: continue
+        dist = (lo - f if f < lo else f - hi) * 1e6
+        if dist <= SHIFT_RANGE_HZ:
+            out.append(dict(freq_MHz=f, drift=h['drift'], snr=h['snr'], dist_from_mask_Hz=dist))
+    return sorted(out, key=lambda r: r['freq_MHz'])
+
+
+def snr_partial(results, srange):
+    """R-3 (commit 10): casos com S/N efetivo fora da faixa registrada (ou indefinido). Mais de SNR_OUT_MAX (3) dos 15 => qualificador
+    '(parcial)' no veredito, com o motivo. Descritivo: nao altera 'recovered', a completude nem classify(). Devolve (n_fora, parcial, motivo)."""
+    n_out = sum(1 for r in results if not r['snr_eff_in_range'])
+    if n_out > SNR_OUT_MAX:
+        return n_out, True, ('(parcial): %d dos %d casos com S/N efetivo (snr_eff_turbo_stats) fora da faixa registrada min=%r max=%r '
+                             '(limite: mais de %d); descritivo, a contagem de recuperadas nao muda (R-3)' % (n_out, len(results), srange[0], srange[1], SNR_OUT_MAX))
+    return n_out, False, None
 
 
 def classify(nrec, n=C.N_CASES):
@@ -445,8 +498,10 @@ def run(a):
             fa = false_alarms(hits, meta['f_inj_start_MHz'], drift, offsets, window_range_MHz(o),
                               mask_intervals(meta['f_inj_start_MHz'], drift, track))
             se = meta['snr_eff_turbo_stats']
+            shifted = shifted_blc1_hits(hits, mask_intervals(meta['f_inj_start_MHz'], drift, track)[0], drift)         # R-2
             results.append(dict(case=n, on=on, slice=k, stem=o['stem'], integrations='%d-%d' % (i0, i1), recovered=bool(ok),
-                                n_hits=len(hits), best_hit_within_100Hz=best, snr_turbo_hit=(best['snr'] if best else None),
+                                n_hits=len(hits), best_hit_within_100Hz=best,
+                                blc1_shifted_hits_outside_mask=shifted, n_blc1_shifted_hits=len(shifted), snr_turbo_hit=(best['snr'] if best else None),
                                 snr_eff_in_range=(None if se is None else bool(srange[0] <= se <= srange[1])), **fa, **meta))
             print('caso %2d ON%d fatia %d (%d-%d): %s; melhor hit <=100 Hz: %s; nulos %d/%d' % (
                 n, on, k, i0, i1, 'recuperada' if ok else 'nao recuperada',
@@ -457,6 +512,8 @@ def run(a):
             shutil.rmtree(work, ignore_errors=True)
     nrec = sum(r['recovered'] for r in results)
     comp, cls, text = classify(nrec)
+    n_out_snr, snr_parcial, snr_motivo = snr_partial(results, srange)
+    if snr_parcial: text = '%s; %s' % (text, snr_motivo)
     n_ev = sum(r['null_evaluable'] for r in results); n_fa = sum(r['null_matches'] for r in results)
     n_mask = sum(r['null_masked_indeterminado'] for r in results)
     out = dict(script=SCRIPT, script_sha256=shas[SCRIPT], cse_offcompleteness_sha256=shas['src/cse_offcompleteness.py'],
@@ -473,6 +530,7 @@ def run(a):
                                 note='descritivo (9b.2); nao muda a classificacao; mascarados = "indeterminado (mascarado)" (N-1)'),
                snr_effective=dict(accepted_range_registered=list(srange), quantity='snr_eff_turbo_stats',
                                   n_cases_in_range=sum(1 for r in results if r['snr_eff_in_range']),
+                                  n_cases_out_of_range=n_out_snr, out_of_range_max_allowed=SNR_OUT_MAX, parcial=snr_parcial, parcial_reason=snr_motivo,
                                   note='nominal 4,18 (9d.1) nao e o S/N na escala do turboSETI (N-3); descritivo, nao muda a classificacao'),
                cases=results)
     jp = os.path.join(a.outdir, OUT_JSON); tp = os.path.join(a.outdir, OUT_TSV)
@@ -480,13 +538,15 @@ def run(a):
         json.dump(out, f, indent=1, ensure_ascii=False, sort_keys=True, default=float); f.write('\n')
     cols = ['case', 'on', 'slice', 'stem', 'integrations', 'f_inj_start_MHz', 'sigma_setigen', 'amplitude_per_integration', 'recovered',
             'n_hits', 'null_evaluable', 'null_matches', 'null_out_of_window_indeterminado', 'null_masked_indeterminado',
-            'sigma_robusto_mad', 'sigma_ratio_setigen_robusto', 'snr_eff_turbo_stats', 'snr_turbo_hit', 'snr_eff_in_range']
+            'sigma_robusto_mad', 'sigma_ratio_setigen_robusto', 'snr_eff_turbo_stats', 'snr_turbo_hit', 'snr_eff_in_range',
+            'n_blc1_shifted_hits']
     with open(tp, 'w', encoding='utf-8', newline='') as f:
         f.write('# CSE em dado real (%s); %s\n' % (SCRIPT, WORDING))
         w = csv.DictWriter(f, fieldnames=cols, delimiter='\t', lineterminator='\n', extrasaction='ignore'); w.writeheader()
         for r in results: w.writerow({c: (repr(r[c]) if isinstance(r[c], float) else r[c]) for c in cols})
     with open(os.path.join(a.outdir, OUT_SHA), 'w', encoding='utf-8', newline='\n') as f:
         for name in (OUT_JSON, OUT_TSV): f.write('%s  %s\n' % (sha256_file(os.path.join(a.outdir, name)), name))
+    if snr_parcial: print('AVISO (R-3): %s' % snr_motivo)
     print('CSE em dado real: recuperadas %d/%d = %.3f -> %s' % (nrec, C.N_CASES, comp, text))
     print('falsos alarmes (9b.2, descritivo): %d de %d posicoes nulas avaliaveis (%d "indeterminado (mascarado)", N-1)' % (n_fa, n_ev, n_mask))
     return 0

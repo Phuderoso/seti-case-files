@@ -843,3 +843,9 @@ ea02b2908546645d59581c827908b1fd3bfc0d92f8462232c320bad4ff1655bd  tests/test_blc
 472cd5d805d6235cbde1fa2d9d818cfb4c5161e019501a3950d6d4928d08358b  tests/test_cse_realdata_adapter.py  # commit 9: 21 testes sinteticos (controle positivo, NaN/Inf, N-1, faixa de S/N), sem rede
 04859d3cfea7fdc3d3e2d46a4dfd89139dcc3a66f52227033d2808902ab9145c  src/make_null_offsets.py  # commit 9: gerador deterministico dos 400 offsets do 6.C1-b (seed 20261240); arquivo real NAO gerado
 32cb945f45e6bf3cae7385833b2a55cad09e9f3a597afc2d52366a2ce67048f7  NOTES.md  # commit 9: secao Commit 9 (notas N-1 a N-7 da auditoria da Kryptos ao commit 8)
+917afcaeba19029fcee17209dfb00b33f997c8e4f871e3272579531c54f2c33c  src/cse_realdata_adapter.py  # commit 10: R-3 "(parcial)" se mais de 3 de 15 casos fora da faixa de S/N efetivo, R-5 integracao zerada/variancia nula => PARAR, R-2 diagnostico de BLC1 deslocado
+a74cf1310d10f566800303a1971c6a32e9129d8de919e3129634a8e2d1c9282f  tests/test_cse_realdata_adapter.py  # commit 10: 29 testes sinteticos (R-5, R-3, R-2, R-6, R-4), sem rede
+966f1e73fe6b70afe25e1dad7c1b91831295aa255034f60531d752546122e52c  src/make_snr_range.py  # commit 10: gerador da faixa aceita do S/N efetivo (200 fatias sinteticas, seed 20261240+1)
+af657b6758c4f55110a6db8af2d922cdb66c4e813a522f59258ed667ed3913ae  data/cse_snr_range/cse_snr_range_table.tsv  # commit 10: tabela das 200 fatias sinteticas e faixa min=5.1926 max=5.2499 (R-3)
+af7be890289883996964925456d93e50bc9b6e87986d36bac79cbc5ae4af0b2e  data/blc1/null_offsets_6C1b_400.tsv  # commit 10: os 400 offsets nulos do 6.C1-b (seed 20261240, sintetico; 30 fora da janela, 1 mascarado) (R-6)
+e000e0485d721d48e34f328ef1b3bc88507f75ccdfed24ea0c9aacde23e9cee1  NOTES.md  # commit 10: secao Commit 10 (decisoes R-1 a R-6 sobre a reauditoria da Kryptos ao commit 9; faixa do S/N efetivo)

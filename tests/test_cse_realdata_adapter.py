@@ -9,6 +9,7 @@ import cse_realdata_adapter as A
 import cse_offcompleteness as C
 import blc1_fetch as B
 import make_null_offsets as M
+import make_snr_range as S
 
 SEED = 20261209
 P1 = A.PHASE1_DEFAULT; MR = A.MD5REC_DEFAULT
@@ -108,12 +109,16 @@ class TAdapter(unittest.TestCase):
             rc = A.main(argv)
         return (rc, e.getvalue(), o.getvalue()) if want_stdout else (rc, e.getvalue())
 
-    def _raw_with(self, tag, value, stem_idx=0, i=5, ch=1000):
-        """copia das fatias com um valor (NaN/Inf) plantado e o log da fase 2 coerente (sha recalculado): so a N-4 pode parar."""
+    def _raw_with(self, tag, value, stem_idx=0, i=5, ch=1000, whole=False):
+        """copia das fatias com um valor (NaN/Inf) plantado e o log da fase 2 coerente (sha recalculado): so a N-4 pode parar.
+        whole=True: a integracao inteira vira `value` (R-5: integracao zerada/constante); ndarray: substitui a integracao."""
         raw = os.path.join(self.tmp, 'raw_' + tag); logs = os.path.join(self.tmp, 'logs_' + tag)
         shutil.copytree(self.raw, raw); shutil.copytree(self.logs, logs)
         stem = self.stems[stem_idx]; rel = '%s/W1/int_%04d.bin' % (stem, i)
-        a = np.fromfile(os.path.join(raw, rel), dtype='<f4'); a[ch] = value; b = a.astype('<f4').tobytes(); wr(os.path.join(raw, rel), b)
+        a = np.fromfile(os.path.join(raw, rel), dtype='<f4')
+        if whole: a[:] = value
+        else: a[ch] = value
+        b = a.astype('<f4').tobytes(); wr(os.path.join(raw, rel), b)
         lp = os.path.join(logs, 'raw_buffers_blc1_%s.sha256' % stem)
         wr(lp, ''.join(('%s  %s%s' % (hashlib.sha256(b).hexdigest(), rel, l.split(rel, 1)[1])) if (' %s ' % rel) in l else l
                        for l in rd(lp).splitlines(True)))
@@ -324,6 +329,118 @@ class TAdapter(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()): self.assertEqual(M.main(['--out', p]), 0)
         self.assertEqual(sorted(A.load_null_offsets(p)), sorted(m * 80.1 for m in ms))
         with contextlib.redirect_stderr(io.StringIO()): self.assertEqual(M.main(['--out', p]), 3)    # nao sobrescreve
+
+    # --- commit 10, R-5: integracao zerada ou de variancia nula => PARAR (exit 3)
+    def test_r5_zero_variance_integration_stops(self):
+        rng = np.random.default_rng(SEED + 905)
+        ok = rng.normal(10.0, 1.0, (C.N_SLICE, A.NWIN))
+        A.check_integrations(ok, 'ok')                                                       # ruido normal passa
+        for tag, fix in (('zero', lambda d: d.__setitem__(3, 0.0)), ('const', lambda d: d.__setitem__(7, 10.0)),
+                         ('quase_zero', lambda d: d.__setitem__(2, 10.0 + 1e-9 * rng.normal(size=A.NWIN)))):
+            d = ok.copy(); fix(d)
+            with self.assertRaises(B.Parar, msg=tag) as cm: A.check_integrations(d, tag)
+            self.assertIn('R-5', str(cm.exception))
+        with self.assertRaises(B.Parar): A.check_integrations(np.zeros(A.NWIN), 'int_zero')   # 1-D: arquivo de integracao inteiro igual
+        for tag, v in (('zero', 0.0), ('const', 10.0)):
+            raw, logs = self._raw_with('r5' + tag, v, whole=True)
+            with self.assertRaises(B.Parar) as cm:
+                A.validate_inputs(self.root, raw, logs, os.path.join(self.root, P1), os.path.join(self.root, MR))
+            self.assertIn('R-5', str(cm.exception))
+            out = os.path.join(self.tmp, 'out_r5' + tag)
+            argv = ['--root', self.root, '--rawdir', raw, '--logdir', logs, '--null-offsets', NULLS, '--outdir', out]
+            with registered_turbo(): rc, err = self.quiet(argv)
+            self.assertEqual(rc, 3); self.assertIn('R-5', err); self.assertFalse(os.path.exists(os.path.join(out, A.OUT_JSON)))
+            shutil.rmtree(raw); shutil.rmtree(logs)
+        # inject_case direto (sem passar pela validacao): a fatia com integracao zerada tambem PARA, e nada e escrito/injetado
+        raw, logs = self._raw_with('r5inj', 0.0, whole=True, i=4)
+        info, _ = A.validate_inputs(self.root, self.raw, self.logs, os.path.join(self.root, P1), os.path.join(self.root, MR))
+        on = dict(info[1]); on['ints'] = {i: os.path.join(raw, os.path.relpath(p, self.raw)) for i, p in info[1]['ints'].items()}
+        with self.assertRaises(B.Parar) as cm: A.inject_case(os.path.join(self.tmp, 'r5_case.fil'), on, 0, 17, 0.0306666667)
+        self.assertIn('R-5', str(cm.exception)); self.assertFalse(os.path.exists(os.path.join(self.tmp, 'r5_case.fil')))
+        shutil.rmtree(raw); shutil.rmtree(logs)
+
+    # --- commit 10, R-3: faixa de S/N efetivo (so sintetico), caso fora = sinalizado, mais de 3 de 15 => "(parcial)"
+    def test_r3_range_table_and_notes_line(self):
+        t = os.path.join(ROOT, 'data', 'cse_snr_range', 'cse_snr_range_table.tsv')
+        rows = S.parse_table(t); v = [r['snr_eff_turbo_stats'] for r in rows]
+        self.assertEqual((len(rows), [r['i'] for r in rows]), (S.N, list(range(S.N)))); self.assertEqual(S.SEED, 20261240 + 1)
+        lo, hi = S.registered_range(v); _, _, med = S.compute_range(v)
+        self.assertTrue(5.15 < lo < med < hi < 5.30, (lo, med, hi))                          # centrada na escala do turboSETI (~5,22), nao 4,18
+        self.assertIn('# FAIXA REGISTRADA (4 casas): min=%.4f max=%.4f' % (lo, hi), rd(t))
+        self.assertIn('seed=%d (base 20261240 + offset 1)' % S.SEED, rd(t))
+        notes = rd(os.path.join(ROOT, 'NOTES.md'))
+        self.assertEqual([l for l in notes.splitlines() if l.startswith('FAIXA_SNR_EFETIVO_CSE:')], ['FAIXA_SNR_EFETIVO_CSE: min=%.4f max=%.4f' % (lo, hi)])
+        self.assertEqual(A.snr_range(ROOT), (lo, hi))                                        # o portao aceita a linha do NOTES real
+        for rel in ('data/cse_snr_range/cse_snr_range_table.tsv', 'src/make_snr_range.py', 'src/cse_realdata_adapter.py',
+                    'src/make_null_offsets.py', 'data/blc1/null_offsets_6C1b_400.tsv'):
+            self.assertIn(sha(os.path.join(ROOT, rel)), notes, rel)
+        self.assertIn('antes de qualquer dado', notes)                                       # a regra "parcial" esta escrita antes dos dados
+
+    def test_r3_generator_reproduces_table_rows(self):
+        rows = S.parse_table(os.path.join(ROOT, 'data', 'cse_snr_range', 'cse_snr_range_table.tsv'))
+        new = S.make_slices(ROOT, 2)
+        for a, b in zip(new, rows[:2]):
+            for c in S.COLS[1:]: self.assertAlmostEqual(a[c], b[c], delta=1e-6 * abs(b[c]), msg=c)
+        for a in new: self.assertTrue(abs(a['snr_eff_turbo_stats'] - 5.22) < 0.1)
+        p = os.path.join(self.tmp, 'range_try.tsv')
+        with contextlib.redirect_stdout(io.StringIO()): self.assertEqual(S.main(['--out', p, '--n', '2']), 0)
+        with contextlib.redirect_stderr(io.StringIO()): self.assertEqual(S.main(['--out', p, '--n', '2']), 3)   # nao sobrescreve
+
+    def test_r3_partial_rule(self):
+        mk = lambda flags: [dict(snr_eff_in_range=f) for f in flags]
+        self.assertEqual(A.SNR_OUT_MAX, 3)
+        self.assertEqual(A.snr_partial(mk([True] * 12 + [False] * 3), (5.0, 5.4)), (3, False, None))   # 3 fora: ainda nao
+        n, par, why = A.snr_partial(mk([True] * 11 + [False] * 4), (5.0, 5.4))
+        self.assertEqual((n, par), (4, True)); self.assertIn('(parcial)', why); self.assertIn('4 dos 15', why)
+        self.assertEqual(A.snr_partial(mk([True] * 12 + [None] * 3), (5.0, 5.4))[:2], (3, False))       # None conta como fora
+        self.assertEqual(A.snr_partial(mk([True] * 11 + [None] * 4), (5.0, 5.4))[:2], (4, True))
+
+    def test_r3_partial_end_to_end_keeps_recovery(self):
+        notes = os.path.join(self.root, 'NOTES.md'); keep = rd(notes); outs = {}
+        try:
+            for tag, line in (('fora', 'FAIXA_SNR_EFETIVO_CSE: min=0.1 max=0.2'), ('dentro', RANGE_LINE)):
+                wr(notes, keep.replace(RANGE_LINE, line)); out = os.path.join(self.tmp, 'out_r3_' + tag)
+                with registered_turbo(): rc, err = self.quiet(self.args(out))
+                self.assertEqual(rc, 0, err); outs[tag] = json.loads(rd(os.path.join(out, A.OUT_JSON)))
+        finally:
+            wr(notes, keep)
+        f, d = outs['fora'], outs['dentro']
+        self.assertEqual(f['snr_effective']['n_cases_out_of_range'], 15); self.assertTrue(f['snr_effective']['parcial'])
+        self.assertIn('(parcial): 15 dos 15', f['verdict']); self.assertIn('fora da faixa registrada', f['verdict'])
+        self.assertEqual(d['snr_effective']['n_cases_out_of_range'], 0); self.assertFalse(d['snr_effective']['parcial']); self.assertNotIn('fora da faixa registrada', d['verdict'])   # (o '(parcial)' da completude < 50% e outro, do 9b.2)
+        self.assertEqual((f['recovered'], f['completeness'], f['off_absence_classification']), (d['recovered'], d['completeness'], d['off_absence_classification']))
+        self.assertEqual([c['recovered'] for c in f['cases']], [c['recovered'] for c in d['cases']])   # descritivo: a recuperacao conta igual
+
+    # --- commit 10, R-2: hits de deriva de BLC1 fora da mascara, a <= 500 Hz da borda (so registro)
+    def test_r2_shifted_blc1_hits(self):
+        mask = ('blc1_publicado', 982.0000, 982.0010); d = 0.0307
+        h = lambda f, dr, snr=6.0: dict(freq_MHz=f, drift=dr, snr=snr)
+        hits = [h(982.0005, d), h(982.0010 + 300e-6, d), h(982.0000 - 499e-6, d + 0.01), h(982.0010 + 501e-6, d), h(982.0010 + 300e-6, d + 0.05), h(982.5, d)]
+        got = A.shifted_blc1_hits(hits, mask, d)
+        self.assertEqual([round(r['dist_from_mask_Hz']) for r in got], [499, 300])           # ordenado por frequencia
+        self.assertEqual(sorted(r['freq_MHz'] for r in got), [r['freq_MHz'] for r in got])
+
+    # --- commit 10, R-6: arquivo real dos 400 offsets (sintetico), sha no NOTES e no MANIFEST; contagens
+    def test_r6_real_offsets_file(self):
+        p = os.path.join(ROOT, 'data', 'blc1', 'null_offsets_6C1b_400.tsv')
+        self.assertEqual(rd(p, 'rb'), M.render(M.draw()).encode('utf-8'))                    # regenera byte a byte (numpy do requirements.lock)
+        offs = A.load_null_offsets(p); self.assertEqual(len(offs), 400)
+        h = sha(p)
+        self.assertIn(h, rd(os.path.join(ROOT, 'NOTES.md')))
+        self.assertIn('%s  data/blc1/null_offsets_6C1b_400.tsv' % h, rd(os.path.join(ROOT, 'data', 'MANIFEST.sha256')))
+        pub = os.path.join(ROOT, 'data', 'blc1', 'blc1_published.tsv'); drift, _ = C.read_drift(pub)
+        ons, _ = A.plan_cases(B.read_tsv(os.path.join(ROOT, 'data', 'blc1', 'blc1_fetch_plan.tsv')))
+        g = S.geometry(ROOT); f_inj = g['fch1_win'] + g['foff'] * C.CHAN_IDX; lo, hi = A.window_range_MHz(g)
+        tol = C.FREQ_TOL_HZ * 1e-6
+        out = [o for o in offs if f_inj + o * 1e-6 - tol < lo or f_inj + o * 1e-6 + tol > hi]
+        masks = A.mask_intervals(f_inj, drift, A.blc1_track_MHz(pub, ons))
+        msk = [int(round(o / 80.1)) for o in offs if o not in out and A._masked_by(f_inj + o * 1e-6, masks)]
+        self.assertEqual((len(out), all(o > 0 for o in out), msk), (30, True, [-728]))      # R-1/R-4 da Kryptos: 30 fora da janela, 1 mascarado
+
+    def test_r4_origin_of_offsets_registered(self):
+        notes = rd(os.path.join(ROOT, 'NOTES.md'))
+        self.assertIn('offsets nulos são medidos a partir da trilha injetada', notes)
+        self.assertIn('o PREREG não decide', notes)
 
     # --- rede e dry-run
     def test_no_network_guard(self):
