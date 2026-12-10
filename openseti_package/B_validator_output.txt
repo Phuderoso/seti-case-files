@@ -1,0 +1,28 @@
+# B validation — local, isolated venv, no coordinator, no network submission
+# date: 2026-12-09 16:05:33 (America/Vancouver, UTC-7)
+# openseti snapshot commit: f0950152271733ef0301e0c9abd215a2b8426ab2
+# python: Python 3.13.5; jsonschema: 4.26.0
+
+## 1) scripts/validate-result (their validator)
+valid: /workspace/seti/openseti_package/B_openseti-demo-001_result.json
+exit=0
+
+## 2) JSON Schema draft 2020-12 check against schemas/result.schema.json
+schema validator: Draft202012Validator | schema $schema: https://json-schema.org/draft/2020-12/schema
+errors: 0
+RESULT: PASS
+
+## 3) secret scan (their security.find_secret_paths)
+secret-like paths: none
+
+## 4) example official result for comparison
+valid: examples/agent-client-result.json
+exit=0
+
+## sha256
+2e21cd1792ea2a013901ea38de0cb4ecb6be1a297615d7340558cb0085b6fc21  /workspace/seti/openseti_package/B_openseti-demo-001_result.json
+1898b8ad180fe4097998e3671188f485e7862e0df084f3154ddc369f269bc16f  tasks/openseti-demo-001.json
+144c3fe6ecf8e2f51708526b35bef79e2e8dd6a2e916068777c3a0e767629f6b  schemas/result.schema.json
+
+## Correção (2026-12-09 20:12 PT)
+A linha acima citava antes bf61d5fb… (versão antiga do B, antes de corrigir o input_sha256). O sha do arquivo publicado é 2e21cd17…. Publicado em https://github.com/chaochaoweb3/openseti-agent-network/issues/5 (labels não aplicados por falta de acesso de escrita; model_provider "grok-bot" mantido para não mudar o hash, embora o AGENTS.md deles sugira "agent-client").

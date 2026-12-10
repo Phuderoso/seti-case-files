@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+.venv/
+*.h5
+*.fil
+data/raw_tmp/

@@ -1,0 +1,770 @@
+[
+ {
+  "signal": "MLc1",
+  "session": "57541_59531",
+  "pos": "0",
+  "role": "ON",
+  "target": "HIP13402",
+  "fch1": 1926.26953125,
+  "foff_hz": -2.835503418452676,
+  "nchans": 318230528,
+  "chan": 260176128,
+  "chunks": [
+   248
+  ],
+  "compressed_bytes": 49382724,
+  "url": "https://bldata.berkeley.edu/pipeline/AGBT16A_999_212/holding/spliced_blc0001020304050607_guppi_57541_59531_HIP13402_0014.gpuspec.0000.h5"
+ },
+ {
+  "signal": "MLc1",
+  "session": "57541_59531",
+  "pos": "1",
+  "role": "OFF",
+  "target": "HIP12402",
+  "fch1": 1926.26953125,
+  "foff_hz": -2.835503418452676,
+  "nchans": 318230528,
+  "chan": 260176128,
+  "chunks": [
+   248
+  ],
+  "compressed_bytes": 49697578,
+  "url": "https://bldata.berkeley.edu/pipeline/AGBT16A_999_212/holding/spliced_blc0001020304050607_guppi_57541_59890_HIP12402_0015.gpuspec.0000.h5"
+ },
+ {
+  "signal": "MLc1",
+  "session": "57541_59531",
+  "pos": "2",
+  "role": "ON",
+  "target": "HIP13402",
+  "fch1": 1926.26953125,
+  "foff_hz": -2.835503418452676,
+  "nchans": 318230528,
+  "chan": 260176128,
+  "chunks": [
+   248
+  ],
+  "compressed_bytes": 50904656,
+  "url": "https://bldata.berkeley.edu/pipeline/AGBT16A_999_212/holding/spliced_blc0001020304050607_guppi_57541_60248_HIP13402_0016.gpuspec.0000.h5"
+ },
+ {
+  "signal": "MLc1",
+  "session": "57541_59531",
+  "pos": "3",
+  "role": "OFF",
+  "target": "HIP12482",
+  "fch1": 1926.26953125,
+  "foff_hz": -2.835503418452676,
+  "nchans": 318230528,
+  "chan": 260176128,
+  "chunks": [
+   248
+  ],
+  "compressed_bytes": 50738311,
+  "url": "https://bldata.berkeley.edu/pipeline/AGBT16A_999_212/holding/spliced_blc0001020304050607_guppi_57541_60602_HIP12482_0017.gpuspec.0000.h5"
+ },
+ {
+  "signal": "MLc1",
+  "session": "57541_59531",
+  "pos": "4",
+  "role": "ON",
+  "target": "HIP13402",
+  "fch1": 1926.26953125,
+  "foff_hz": -2.835503418452676,
+  "nchans": 318230528,
+  "chan": 260176128,
+  "chunks": [
+   248
+  ],
+  "compressed_bytes": 49363406,
+  "url": "https://bldata.berkeley.edu/pipeline/AGBT16A_999_212/holding/spliced_blc0001020304050607_guppi_57541_60955_HIP13402_0018.gpuspec.0000.h5"
+ },
+ {
+  "signal": "MLc1",
+  "session": "57541_59531",
+  "pos": "5",
+  "role": "OFF",
+  "target": "HIP12549",
+  "fch1": 1926.26953125,
+  "foff_hz": -2.835503418452676,
+  "nchans": 318230528,
+  "chan": 260176128,
+  "chunks": [
+   248
+  ],
+  "compressed_bytes": 50738468,
+  "url": "https://bldata.berkeley.edu/pipeline/AGBT16A_999_212/holding/spliced_blc0001020304050607_guppi_57541_61313_HIP12549_0019.gpuspec.0000.h5"
+ },
+ {
+  "signal": "MLc7",
+  "session": "57544_51645",
+  "pos": "0",
+  "role": "ON",
+  "target": "HIP13402",
+  "fch1": 1926.26953125,
+  "foff_hz": -2.835503418452676,
+  "nchans": 318230528,
+  "chan": 154747648,
+  "chunks": [
+   147
+  ],
+  "compressed_bytes": 49256942,
+  "url": "https://bldata.berkeley.edu/pipeline/AGBT16A_999_215/holding/spliced_blc0001020304050607_guppi_57544_51645_HIP13402_0033.gpuspec.0000.h5"
+ },
+ {
+  "signal": "MLc7",
+  "session": "57544_51645",
+  "pos": "1",
+  "role": "OFF",
+  "target": "HIP11915",
+  "fch1": 1926.26953125,
+  "foff_hz": -2.835503418452676,
+  "nchans": 318230528,
+  "chan": 154747648,
+  "chunks": [
+   147
+  ],
+  "compressed_bytes": 50664121,
+  "url": "https://bldata.berkeley.edu/pipeline/AGBT16A_999_215/holding/spliced_blc0001020304050607_guppi_57544_51992_HIP11915_0034.gpuspec.0000.h5"
+ },
+ {
+  "signal": "MLc7",
+  "session": "57544_51645",
+  "pos": "2",
+  "role": "ON",
+  "target": "HIP13402",
+  "fch1": 1926.26953125,
+  "foff_hz": -2.835503418452676,
+  "nchans": 318230528,
+  "chan": 154747648,
+  "chunks": [
+   147
+  ],
+  "compressed_bytes": 49287678,
+  "url": "https://bldata.berkeley.edu/pipeline/AGBT16A_999_215/holding/spliced_blc0001020304050607_guppi_57544_52338_HIP13402_0035.gpuspec.0000.h5"
+ },
+ {
+  "signal": "MLc7",
+  "session": "57544_51645",
+  "pos": "3",
+  "role": "OFF",
+  "target": "HIP12005",
+  "fch1": 1926.26953125,
+  "foff_hz": -2.835503418452676,
+  "nchans": 318230528,
+  "chan": 154747648,
+  "chunks": [
+   147
+  ],
+  "compressed_bytes": 49242734,
+  "url": "https://bldata.berkeley.edu/pipeline/AGBT16A_999_215/holding/spliced_blc0001020304050607_guppi_57544_52683_HIP12005_0036.gpuspec.0000.h5"
+ },
+ {
+  "signal": "MLc7",
+  "session": "57544_51645",
+  "pos": "4",
+  "role": "ON",
+  "target": "HIP13402",
+  "fch1": 1926.26953125,
+  "foff_hz": -2.835503418452676,
+  "nchans": 318230528,
+  "chan": 154747648,
+  "chunks": [
+   147
+  ],
+  "compressed_bytes": 49282368,
+  "url": "https://bldata.berkeley.edu/pipeline/AGBT16A_999_215/holding/spliced_blc0001020304050607_guppi_57544_53028_HIP13402_0037.gpuspec.0000.h5"
+ },
+ {
+  "signal": "MLc7",
+  "session": "57544_51645",
+  "pos": "5",
+  "role": "OFF",
+  "target": "HIP12038",
+  "fch1": 1926.26953125,
+  "foff_hz": -2.835503418452676,
+  "nchans": 318230528,
+  "chan": 154747648,
+  "chunks": [
+   147
+  ],
+  "compressed_bytes": 50711001,
+  "url": "https://bldata.berkeley.edu/pipeline/AGBT16A_999_215/holding/spliced_blc0001020304050607_guppi_57544_53376_HIP12038_0038.gpuspec.0000.h5"
+ },
+ {
+  "signal": "MLc2",
+  "session": "57752_78580",
+  "pos": "0",
+  "role": "ON",
+  "target": "HIP118212",
+  "fch1": 1926.26953125,
+  "foff_hz": -2.7939677238464355,
+  "nchans": 322961408,
+  "chan": 207020032,
+  "chunks": [
+   197
+  ],
+  "compressed_bytes": 51366030,
+  "url": "https://bldata.berkeley.edu/pipeline/AGBT16B_999_105/holding/spliced_blc0001020304050607_guppi_57752_78580_HIP118212_0021.gpuspec.0000.h5"
+ },
+ {
+  "signal": "MLc2",
+  "session": "57752_78580",
+  "pos": "1",
+  "role": "OFF",
+  "target": "HIP117207",
+  "fch1": 1926.26953125,
+  "foff_hz": -2.7939677238464355,
+  "nchans": 322961408,
+  "chan": 207020032,
+  "chunks": [
+   197
+  ],
+  "compressed_bytes": 51344623,
+  "url": "https://bldata.berkeley.edu/pipeline/AGBT16B_999_105/holding/spliced_blc0001020304050607_guppi_57752_78958_HIP117207_0022.gpuspec.0000.h5"
+ },
+ {
+  "signal": "MLc2",
+  "session": "57752_78580",
+  "pos": "2",
+  "role": "ON",
+  "target": "HIP118212",
+  "fch1": 1926.26953125,
+  "foff_hz": -2.7939677238464355,
+  "nchans": 322961408,
+  "chan": 207020032,
+  "chunks": [
+   197
+  ],
+  "compressed_bytes": 51343175,
+  "url": "https://bldata.berkeley.edu/pipeline/AGBT16B_999_105/holding/spliced_blc0001020304050607_guppi_57752_79336_HIP118212_0023.gpuspec.0000.h5"
+ },
+ {
+  "signal": "MLc2",
+  "session": "57752_78580",
+  "pos": "3",
+  "role": "OFF",
+  "target": "HIP117286",
+  "fch1": 1926.26953125,
+  "foff_hz": -2.7939677238464355,
+  "nchans": 322961408,
+  "chan": 207020032,
+  "chunks": [
+   197
+  ],
+  "compressed_bytes": 51134293,
+  "url": "https://bldata.berkeley.edu/pipeline/AGBT16B_999_105/holding/spliced_blc0001020304050607_guppi_57752_79709_HIP117286_0024.gpuspec.0000.h5"
+ },
+ {
+  "signal": "MLc2",
+  "session": "57752_78580",
+  "pos": "4",
+  "role": "ON",
+  "target": "HIP118212",
+  "fch1": 1926.26953125,
+  "foff_hz": -2.7939677238464355,
+  "nchans": 322961408,
+  "chan": 207020032,
+  "chunks": [
+   197
+  ],
+  "compressed_bytes": 51141279,
+  "url": "https://bldata.berkeley.edu/pipeline/AGBT16B_999_105/holding/spliced_blc0001020304050607_guppi_57752_80082_HIP118212_0025.gpuspec.0000.h5"
+ },
+ {
+  "signal": "MLc2",
+  "session": "57752_78580",
+  "pos": "5",
+  "role": "OFF",
+  "target": "HIP117334",
+  "fch1": 1926.26953125,
+  "foff_hz": -2.7939677238464355,
+  "nchans": 322961408,
+  "chan": 207020032,
+  "chunks": [
+   197
+  ],
+  "compressed_bytes": 51120797,
+  "url": "https://bldata.berkeley.edu/pipeline/AGBT16B_999_105/holding/spliced_blc0001020304050607_guppi_57752_80454_HIP117334_0026.gpuspec.0000.h5"
+ },
+ {
+  "signal": "MLc3",
+  "session": "57543_08647",
+  "pos": "0",
+  "role": "ON",
+  "target": "HIP62207",
+  "fch1": 1926.26953125,
+  "foff_hz": -2.835503418452676,
+  "nchans": 318230528,
+  "chan": 202660352,
+  "chunks": [
+   193
+  ],
+  "compressed_bytes": 52062039,
+  "url": "https://bldata.berkeley.edu/pipeline/AGBT16A_999_213/holding/spliced_blc0001020304050607_guppi_57543_08647_HIP62207_0033.gpuspec.0000.h5"
+ },
+ {
+  "signal": "MLc8",
+  "session": "57543_08647",
+  "pos": "0",
+  "role": "ON",
+  "target": "HIP62207",
+  "fch1": 1926.26953125,
+  "foff_hz": -2.835503418452676,
+  "nchans": 318230528,
+  "chan": 70991616,
+  "chunks": [
+   67
+  ],
+  "compressed_bytes": 50322086,
+  "url": "https://bldata.berkeley.edu/pipeline/AGBT16A_999_213/holding/spliced_blc0001020304050607_guppi_57543_08647_HIP62207_0033.gpuspec.0000.h5"
+ },
+ {
+  "signal": "MLc3",
+  "session": "57543_08647",
+  "pos": "1",
+  "role": "OFF",
+  "target": "HIP61072",
+  "fch1": 1926.26953125,
+  "foff_hz": -2.835503418452676,
+  "nchans": 318230528,
+  "chan": 202660352,
+  "chunks": [
+   193
+  ],
+  "compressed_bytes": 52046028,
+  "url": "https://bldata.berkeley.edu/pipeline/AGBT16A_999_213/holding/spliced_blc0001020304050607_guppi_57543_09023_HIP61072_0034.gpuspec.0000.h5"
+ },
+ {
+  "signal": "MLc8",
+  "session": "57543_08647",
+  "pos": "1",
+  "role": "OFF",
+  "target": "HIP61072",
+  "fch1": 1926.26953125,
+  "foff_hz": -2.835503418452676,
+  "nchans": 318230528,
+  "chan": 70991616,
+  "chunks": [
+   67
+  ],
+  "compressed_bytes": 50335692,
+  "url": "https://bldata.berkeley.edu/pipeline/AGBT16A_999_213/holding/spliced_blc0001020304050607_guppi_57543_09023_HIP61072_0034.gpuspec.0000.h5"
+ },
+ {
+  "signal": "MLc3",
+  "session": "57543_08647",
+  "pos": "2",
+  "role": "ON",
+  "target": "HIP62207",
+  "fch1": 1926.26953125,
+  "foff_hz": -2.835503418452676,
+  "nchans": 318230528,
+  "chan": 202660352,
+  "chunks": [
+   193
+  ],
+  "compressed_bytes": 52025095,
+  "url": "https://bldata.berkeley.edu/pipeline/AGBT16A_999_213/holding/spliced_blc0001020304050607_guppi_57543_09397_HIP62207_0035.gpuspec.0000.h5"
+ },
+ {
+  "signal": "MLc8",
+  "session": "57543_08647",
+  "pos": "2",
+  "role": "ON",
+  "target": "HIP62207",
+  "fch1": 1926.26953125,
+  "foff_hz": -2.835503418452676,
+  "nchans": 318230528,
+  "chan": 70991616,
+  "chunks": [
+   67
+  ],
+  "compressed_bytes": 50340908,
+  "url": "https://bldata.berkeley.edu/pipeline/AGBT16A_999_213/holding/spliced_blc0001020304050607_guppi_57543_09397_HIP62207_0035.gpuspec.0000.h5"
+ },
+ {
+  "signal": "MLc3",
+  "session": "57543_08647",
+  "pos": "3",
+  "role": "OFF",
+  "target": "HIP61074",
+  "fch1": 1926.26953125,
+  "foff_hz": -2.835503418452676,
+  "nchans": 318230528,
+  "chan": 202660352,
+  "chunks": [
+   193
+  ],
+  "compressed_bytes": 52111051,
+  "url": "https://bldata.berkeley.edu/pipeline/AGBT16A_999_213/holding/spliced_blc0001020304050607_guppi_57543_09782_HIP61074_0036.gpuspec.0000.h5"
+ },
+ {
+  "signal": "MLc8",
+  "session": "57543_08647",
+  "pos": "3",
+  "role": "OFF",
+  "target": "HIP61074",
+  "fch1": 1926.26953125,
+  "foff_hz": -2.835503418452676,
+  "nchans": 318230528,
+  "chan": 70991616,
+  "chunks": [
+   67
+  ],
+  "compressed_bytes": 50322149,
+  "url": "https://bldata.berkeley.edu/pipeline/AGBT16A_999_213/holding/spliced_blc0001020304050607_guppi_57543_09782_HIP61074_0036.gpuspec.0000.h5"
+ },
+ {
+  "signal": "MLc3",
+  "session": "57543_08647",
+  "pos": "4",
+  "role": "ON",
+  "target": "HIP62207",
+  "fch1": 1926.26953125,
+  "foff_hz": -2.835503418452676,
+  "nchans": 318230528,
+  "chan": 202660352,
+  "chunks": [
+   193
+  ],
+  "compressed_bytes": 52022489,
+  "url": "https://bldata.berkeley.edu/pipeline/AGBT16A_999_213/holding/spliced_blc0001020304050607_guppi_57543_10165_HIP62207_0037.gpuspec.0000.h5"
+ },
+ {
+  "signal": "MLc8",
+  "session": "57543_08647",
+  "pos": "4",
+  "role": "ON",
+  "target": "HIP62207",
+  "fch1": 1926.26953125,
+  "foff_hz": -2.835503418452676,
+  "nchans": 318230528,
+  "chan": 70991616,
+  "chunks": [
+   67
+  ],
+  "compressed_bytes": 50355253,
+  "url": "https://bldata.berkeley.edu/pipeline/AGBT16A_999_213/holding/spliced_blc0001020304050607_guppi_57543_10165_HIP62207_0037.gpuspec.0000.h5"
+ },
+ {
+  "signal": "MLc3",
+  "session": "57543_08647",
+  "pos": "5",
+  "role": "OFF",
+  "target": "HIP61114",
+  "fch1": 1926.26953125,
+  "foff_hz": -2.835503418452676,
+  "nchans": 318230528,
+  "chan": 202660352,
+  "chunks": [
+   193
+  ],
+  "compressed_bytes": 52043118,
+  "url": "https://bldata.berkeley.edu/pipeline/AGBT16A_999_213/holding/spliced_blc0001020304050607_guppi_57543_10527_HIP61114_0038.gpuspec.0000.h5"
+ },
+ {
+  "signal": "MLc8",
+  "session": "57543_08647",
+  "pos": "5",
+  "role": "OFF",
+  "target": "HIP61114",
+  "fch1": 1926.26953125,
+  "foff_hz": -2.835503418452676,
+  "nchans": 318230528,
+  "chan": 70991616,
+  "chunks": [
+   67
+  ],
+  "compressed_bytes": 50346731,
+  "url": "https://bldata.berkeley.edu/pipeline/AGBT16A_999_213/holding/spliced_blc0001020304050607_guppi_57543_10527_HIP61114_0038.gpuspec.0000.h5"
+ },
+ {
+  "signal": "MLc4",
+  "session": "57517_08789",
+  "pos": "0",
+  "role": "ON",
+  "target": "HIP54677",
+  "fch1": 1926.26953125,
+  "foff_hz": -2.835503418452676,
+  "nchans": 318230528,
+  "chan": 195126528,
+  "chunks": [
+   186
+  ],
+  "compressed_bytes": 51015005,
+  "url": "https://bldata.berkeley.edu/pipeline/AGBT16A_999_182/holding/spliced_blc0001020304050607_guppi_57517_08789_HIP54677_0009.gpuspec.0000.h5"
+ },
+ {
+  "signal": "MLc5",
+  "session": "57517_08789",
+  "pos": "0",
+  "role": "ON",
+  "target": "HIP54677",
+  "fch1": 1926.26953125,
+  "foff_hz": -2.835503418452676,
+  "nchans": 318230528,
+  "chan": 193715456,
+  "chunks": [
+   184
+  ],
+  "compressed_bytes": 50802579,
+  "url": "https://bldata.berkeley.edu/pipeline/AGBT16A_999_182/holding/spliced_blc0001020304050607_guppi_57517_08789_HIP54677_0009.gpuspec.0000.h5"
+ },
+ {
+  "signal": "MLc4",
+  "session": "57517_08789",
+  "pos": "1",
+  "role": "OFF",
+  "target": "HIP53759",
+  "fch1": 1926.26953125,
+  "foff_hz": -2.835503418452676,
+  "nchans": 318230528,
+  "chan": 195126528,
+  "chunks": [
+   186
+  ],
+  "compressed_bytes": 51040964,
+  "url": "https://bldata.berkeley.edu/pipeline/AGBT16A_999_182/holding/spliced_blc0001020304050607_guppi_57517_09209_HIP53759_0010.gpuspec.0000.h5"
+ },
+ {
+  "signal": "MLc5",
+  "session": "57517_08789",
+  "pos": "1",
+  "role": "OFF",
+  "target": "HIP53759",
+  "fch1": 1926.26953125,
+  "foff_hz": -2.835503418452676,
+  "nchans": 318230528,
+  "chan": 193715456,
+  "chunks": [
+   184
+  ],
+  "compressed_bytes": 50450422,
+  "url": "https://bldata.berkeley.edu/pipeline/AGBT16A_999_182/holding/spliced_blc0001020304050607_guppi_57517_09209_HIP53759_0010.gpuspec.0000.h5"
+ },
+ {
+  "signal": "MLc4",
+  "session": "57517_08789",
+  "pos": "2",
+  "role": "ON",
+  "target": "HIP54677",
+  "fch1": 1926.26953125,
+  "foff_hz": -2.835503418452676,
+  "nchans": 318230528,
+  "chan": 195126528,
+  "chunks": [
+   186
+  ],
+  "compressed_bytes": 51074635,
+  "url": "https://bldata.berkeley.edu/pipeline/AGBT16A_999_182/holding/spliced_blc0001020304050607_guppi_57517_09628_HIP54677_0011.gpuspec.0000.h5"
+ },
+ {
+  "signal": "MLc5",
+  "session": "57517_08789",
+  "pos": "2",
+  "role": "ON",
+  "target": "HIP54677",
+  "fch1": 1926.26953125,
+  "foff_hz": -2.835503418452676,
+  "nchans": 318230528,
+  "chan": 193715456,
+  "chunks": [
+   184
+  ],
+  "compressed_bytes": 50818606,
+  "url": "https://bldata.berkeley.edu/pipeline/AGBT16A_999_182/holding/spliced_blc0001020304050607_guppi_57517_09628_HIP54677_0011.gpuspec.0000.h5"
+ },
+ {
+  "signal": "MLc4",
+  "session": "57517_08789",
+  "pos": "3",
+  "role": "OFF",
+  "target": "HIP53820",
+  "fch1": 1926.26953125,
+  "foff_hz": -2.835503418452676,
+  "nchans": 318230528,
+  "chan": 195126528,
+  "chunks": [
+   186
+  ],
+  "compressed_bytes": 51088049,
+  "url": "https://bldata.berkeley.edu/pipeline/AGBT16A_999_182/holding/spliced_blc0001020304050607_guppi_57517_10032_HIP53820_0012.gpuspec.0000.h5"
+ },
+ {
+  "signal": "MLc5",
+  "session": "57517_08789",
+  "pos": "3",
+  "role": "OFF",
+  "target": "HIP53820",
+  "fch1": 1926.26953125,
+  "foff_hz": -2.835503418452676,
+  "nchans": 318230528,
+  "chan": 193715456,
+  "chunks": [
+   184
+  ],
+  "compressed_bytes": 51185941,
+  "url": "https://bldata.berkeley.edu/pipeline/AGBT16A_999_182/holding/spliced_blc0001020304050607_guppi_57517_10032_HIP53820_0012.gpuspec.0000.h5"
+ },
+ {
+  "signal": "MLc4",
+  "session": "57517_08789",
+  "pos": "4",
+  "role": "ON",
+  "target": "HIP54677",
+  "fch1": 1926.26953125,
+  "foff_hz": -2.835503418452676,
+  "nchans": 318230528,
+  "chan": 195126528,
+  "chunks": [
+   186
+  ],
+  "compressed_bytes": 51078105,
+  "url": "https://bldata.berkeley.edu/pipeline/AGBT16A_999_182/holding/spliced_blc0001020304050607_guppi_57517_10436_HIP54677_0013.gpuspec.0000.h5"
+ },
+ {
+  "signal": "MLc5",
+  "session": "57517_08789",
+  "pos": "4",
+  "role": "ON",
+  "target": "HIP54677",
+  "fch1": 1926.26953125,
+  "foff_hz": -2.835503418452676,
+  "nchans": 318230528,
+  "chan": 193715456,
+  "chunks": [
+   184
+  ],
+  "compressed_bytes": 50471962,
+  "url": "https://bldata.berkeley.edu/pipeline/AGBT16A_999_182/holding/spliced_blc0001020304050607_guppi_57517_10436_HIP54677_0013.gpuspec.0000.h5"
+ },
+ {
+  "signal": "MLc4",
+  "session": "57517_08789",
+  "pos": "5",
+  "role": "OFF",
+  "target": "HIP53839",
+  "fch1": 1926.26953125,
+  "foff_hz": -2.835503418452676,
+  "nchans": 318230528,
+  "chan": 195126528,
+  "chunks": [
+   186
+  ],
+  "compressed_bytes": 51068903,
+  "url": "https://bldata.berkeley.edu/pipeline/AGBT16A_999_182/holding/spliced_blc0001020304050607_guppi_57517_10836_HIP53839_0014.gpuspec.0000.h5"
+ },
+ {
+  "signal": "MLc5",
+  "session": "57517_08789",
+  "pos": "5",
+  "role": "OFF",
+  "target": "HIP53839",
+  "fch1": 1926.26953125,
+  "foff_hz": -2.835503418452676,
+  "nchans": 318230528,
+  "chan": 193715456,
+  "chunks": [
+   184
+  ],
+  "compressed_bytes": 51185398,
+  "url": "https://bldata.berkeley.edu/pipeline/AGBT16A_999_182/holding/spliced_blc0001020304050607_guppi_57517_10836_HIP53839_0014.gpuspec.0000.h5"
+ },
+ {
+  "signal": "MLc6",
+  "session": "57522_13197",
+  "pos": "0",
+  "role": "ON",
+  "target": "HIP56802",
+  "fch1": 1926.26953125,
+  "foff_hz": -2.835503418452676,
+  "nchans": 318230528,
+  "chan": 172924928,
+  "chunks": [
+   164
+  ],
+  "compressed_bytes": 50923098,
+  "url": "https://bldata.berkeley.edu/pipeline/AGBT16A_999_188/holding/spliced_blc0001020304050607_guppi_57522_13197_HIP56802_0009.gpuspec.0000.h5"
+ },
+ {
+  "signal": "MLc6",
+  "session": "57522_13197",
+  "pos": "1",
+  "role": "OFF",
+  "target": "HIP55875",
+  "fch1": 1926.26953125,
+  "foff_hz": -2.835503418452676,
+  "nchans": 318230528,
+  "chan": 172924928,
+  "chunks": [
+   164
+  ],
+  "compressed_bytes": 50920815,
+  "url": "https://bldata.berkeley.edu/pipeline/AGBT16A_999_188/holding/spliced_blc0001020304050607_guppi_57522_13603_HIP55875_0010.gpuspec.0000.h5"
+ },
+ {
+  "signal": "MLc6",
+  "session": "57522_13197",
+  "pos": "2",
+  "role": "ON",
+  "target": "HIP56802",
+  "fch1": 1926.26953125,
+  "foff_hz": -2.835503418452676,
+  "nchans": 318230528,
+  "chan": 172924928,
+  "chunks": [
+   164
+  ],
+  "compressed_bytes": 50046966,
+  "url": "https://bldata.berkeley.edu/pipeline/AGBT16A_999_188/holding/spliced_blc0001020304050607_guppi_57522_14009_HIP56802_0011.gpuspec.0000.h5"
+ },
+ {
+  "signal": "MLc6",
+  "session": "57522_13197",
+  "pos": "3",
+  "role": "OFF",
+  "target": "HIP55884",
+  "fch1": 1926.26953125,
+  "foff_hz": -2.835503418452676,
+  "nchans": 318230528,
+  "chan": 172924928,
+  "chunks": [
+   164
+  ],
+  "compressed_bytes": 50908195,
+  "url": "https://bldata.berkeley.edu/pipeline/AGBT16A_999_188/holding/spliced_blc0001020304050607_guppi_57522_14414_HIP55884_0012.gpuspec.0000.h5"
+ },
+ {
+  "signal": "MLc6",
+  "session": "57522_13197",
+  "pos": "4",
+  "role": "ON",
+  "target": "HIP56802",
+  "fch1": 1926.26953125,
+  "foff_hz": -2.835503418452676,
+  "nchans": 318230528,
+  "chan": 172924928,
+  "chunks": [
+   164
+  ],
+  "compressed_bytes": 49399479,
+  "url": "https://bldata.berkeley.edu/pipeline/AGBT16A_999_188/holding/spliced_blc0001020304050607_guppi_57522_14818_HIP56802_0013.gpuspec.0000.h5"
+ },
+ {
+  "signal": "MLc6",
+  "session": "57522_13197",
+  "pos": "5",
+  "role": "OFF",
+  "target": "HIP55937",
+  "fch1": 1926.26953125,
+  "foff_hz": -2.835503418452676,
+  "nchans": 318230528,
+  "chan": 172924928,
+  "chunks": [
+   164
+  ],
+  "compressed_bytes": 50906957,
+  "url": "https://bldata.berkeley.edu/pipeline/AGBT16A_999_188/holding/spliced_blc0001020304050607_guppi_57522_15220_HIP55937_0014.gpuspec.0000.h5"
+ }
+]

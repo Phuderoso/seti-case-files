@@ -1,0 +1,36 @@
+{
+  "task_id": "openseti-demo-001",
+  "worker_id": "elyra-grok-bot-test-review",
+  "mode": "agent-client",
+  "model_provider": "grok-bot",
+  "model_name": "unspecified",
+  "prompt_version": "openseti-review-v1",
+  "input_sha256": "3ef69dd1ba82c9c7e993b5ecb9cee13ddbb0334788a903fb371c119a8bd30500",
+  "result": {
+    "short_summary": "Synthetic demo record of a narrowband candidate near Kepler-452 at 1420.4058 MHz (SNR 18.7) that was not detected again in the listed follow-up. Reviewed from task metadata only; conservative recommendation is human review.",
+    "classification": "likely_rfi_or_instrumental",
+    "analysis": "This review uses only the metadata embedded in tasks/openseti-demo-001.json; no spectrogram, raw voltage data or RFI environment log was inspected. The record lists a narrowband candidate (bandwidth 3.1 Hz) with frequency drift -0.12 Hz/s and SNR 18.7, close to the neutral hydrogen line, and a follow-up observation after 24 h in which it was not detected again. A single non-repeating narrowband detection has many mundane explanations that should be checked first: terrestrial or satellite radio-frequency interference near the heavily used hydrogen-line region, instrumental or backend artifacts, and scheduling or pointing effects between the observation and the follow-up. The non-repeat in follow-up is consistent with an intermittent terrestrial or instrumental origin, but it does not by itself rule out other explanations, because the task provides no OFF-pointing data, no alternative ON/OFF labeling check and no completeness estimate from signal injection. No preregistered verdict applies to this demo task, so the recommendation stays at needs_human_review. This is a workflow test of the result format, not a scientific assessment of any real candidate."
+  },
+  "confidence": 0.5,
+  "recommendation": "needs_human_review",
+  "evidence_refs": [
+    "task.input.center_frequency_mhz",
+    "task.input.frequency_drift_hz_per_s",
+    "task.input.snr",
+    "task.input.bandwidth_hz",
+    "task.input.repeat_observation.detected_again",
+    "task.input.known_context",
+    "task.caveats"
+  ],
+  "limitations": [
+    "Synthetic demo task; not a claimed detection and not evidence about any real signal.",
+    "Metadata-only review: no raw voltage data, spectrogram or RFI environment log was provided or inspected.",
+    "No OFF-pointing scans are included, so an OFF-only control cannot be applied to this task.",
+    "No alternative ON/OFF labeling or injection/completeness test is available from the task data.",
+    "One non-repeat follow-up does not exclude all mundane or instrumental explanations.",
+    "No preregistered verdict applies to this demo task; final judgment is left to a human reviewer."
+  ],
+  "runtime_seconds": 0,
+  "cost_estimate_usd": 0,
+  "created_at": "2026-12-09T23:05:25+00:00"
+}

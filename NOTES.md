@@ -1,0 +1,68 @@
+# NOTES (progresso)
+- 2026-12-09 14:5x PREREG.md escrito (antes de qualquer dado). 
+- src/ma.txt = texto do paper (Tabela 1 com os 8 sinais). data/api_files.tsv = tentativa anterior (só ONs).
+- ACHADO: cada .gpuspec.0000.h5 tem ~15 GB (banda inteira). 18 ONs = ~277 GB; não cabe nos 51 GB livres.
+- Mapeamento cadences (de src/fine_cadences_formatted_updated_big.csv): 6 sessões x 6 scans (ABACAD, ON=A). Ver FILES.md.
+- A API do BL (/opendata/api/query-files?target=) respondeu 500 em curl simples; testar com UA/ http.
+- HEAD de 36 URLs (6 cadences x 6 scans) OK (200, Accept-Ranges) -> data/head_results.tsv (script src/build_urls.py). OFF URLs inferidas por padrao (scan ON+1), API 500.
+- top_8_data.pkl (12.6MB, sha256 7ac4c68c...) baixado SO para extrair strings via pickletools (NUNCA unpickle: execucao arbitraria). Confirma stars dos OFFs por mlc. src/chunk_plan.py rodando -> data/chunk_plan.json
+- FILES.md gerado por src/gen_files_md.py (re-rodar quando data/chunk_plan.json existir). Total arquivos inteiros 556.5 GB (36 arquivos).
+- chunk_plan.json pronto; FILES.md final. MANIFEST.sha256 gerado.
+- 2026-12-09 15:12:53 INICIO etapa 2 (aprovada PHASEONE): addendum, API retry, leitura parcial HIP62207
+- addendum 1 escrito no PREREG.md (antes de ler dados)
+- 15:17:26 leitura parcial OK: 192 buffers, snippets/ (12 h5). raw_tmp apagado. Proximo: turboSETI
+- snippets receberam attrs de raiz CLASS/VERSION copiados do original (blimpy); shas re-registrados
+- PATCH local em turbo_seti 2.3.2 (find_doppler.py linha ~533): so a mensagem de log %i com numpy 2.x; diff em data/; shas em data/turboseti_patch.txt
+- 15:18:58 turboSETI snr10 rodado (MLc3, MLc8); Adendo 1b escrito antes de ver hits
+- 15:19:45 turboSETI: MLc3 hits ON x3 (1351.62364 MHz, drift +.05/.06, SNR 92/77/43) E hit em OFF1 HIP61072 (SNR 11.7, mesma freq) -> sem evento thr3. MLc8: 3 ON hits (1724.9706-8 MHz, drift +0.14, SNR 25/49/53), 0 em OFF -> 1 evento. Sinal de drift do turboSETI oposto ao do paper (convencao?).
+- 15:21:27 permutacoes exaustivas (20): MLc3 0 eventos em todas; MLc8 evento so na rotulagem verdadeira. snr5 exploratorio: MLc3 portadora presente em 5/6 scans (OFF1 snr11.7, OFF3 snr8.8); MLc8 limpo nos OFF. Proximo: injecao setigen + plots + RESULTS.md + adendo 2 (sinal de drift)
+- 15:22:21 injecao setigen (drift +0.10, seed 20261209+2, trajetoria continua) recuperada: 1 evento, drift 0.105, 3/3 ON, 0 OFF. Convencao de sinal turboSETI=setigen (positivo = freq crescente). MLc3: portadora continua ON+OFF (trilha unica ON1,OFF1,ON2,OFF3...)
+- 15:23:55 RESULTS.md, plots, adendo 2, MANIFEST final. FIM do passo 1.
+- 2026-12-09_15:45:40 INICIO plano MLc8 (so plano; HEAD/metadados)
+- 15:46:56 HEAD cadences vizinhos (outros alvos, mesma sessao 57543)
+- 15:48:29 head produtos .0000/.0001/.0002 de 57823/57543 (data/head_products.tsv); vizinhos 57543 (data/head_controls_57543.tsv)
+- 15:55:58 reobservacao 2022-05-21=MJD 59718: AGBT22A_999_27 tem HIP62207 (blc42 cobre 1689-1876.5 MHz). Nova pista; ver PLAN_MLc8.md
+- 15:57:29 script src/drift_sign_ma_pkl.py: deriva nos recortes do Ma convertida p/ freq absoluta
+- 15:58:43 PLAN_MLc8.md escrito
+
+## Questão em aberto (2026-12-09 16:05) — sinal da deriva
+A deriva medida por turboSETI (e nos recortes do próprio Ma, `src/drift_sign_ma_pkl.py`) tem sinal OPOSTO ao da Tabela 1 em MLc3 e MLc8; nos recortes do Ma isso também vale para MLc5, MLc6 e MLc7 (5 casos mensuráveis; MLc1/MLc2/MLc4 inconclusivos). Se for sistemático (convenção de índice vs frequência absoluta, foff<0), é uma possível **nota de reprodutibilidade sobre o trabalho de Ma et al. 2023** — NÃO uma acusação de erro; o plano de prova está em PLAN_MLc8.md §1.
+Pista: reobservação de 2022 — cadence HIP62207 MJD 59718 (AGBT22A_999_27, blc42) cobre 1689–1876,5 MHz; identidade com a reobservação de 21/05/2022 do paper não resolvida.
+- 2026-12-09 16:02:35 INICIO execucao PLAN_MLc8 (Adendo 3)
+- 16:02:55 P2 OK: +0.10->+0.105, -0.10->-0.105 nas 2 orientacoes; MLc8 real +0.147/+0.137 nas 2 orientacoes (runs/convention)
+- 16:03:43 P4: nenhum codigo publico (branches 4096_pipeline/main/dev/256_pipeline) calcula/reporta a deriva da Tabela 1; so README (eixo invertido p/ plot). P4 inconclusivo.
+- 16:04:11 Identidade reobs: 5 estrelas do paper reobservadas em sequencia: HIP54677/56802/62207 MJD 59718 (19/05 UTC), HIP118212 MJD 59719 (20/05), HIP13402 MJD 59720 (21/05, AGBT22A_999_28). Data do paper (21/05) bate com o ultimo dia da campanha.
+- 16:11:34 Leituras Range: vizinhos 901138826 B (18 arq.), reobs 59718 296446703 B (6 arq.); buffers temp apagados; shas em data/raw_buffers_neighbors.sha256 e data/raw_buffers_reobs59718.sha256.
+- 16:11:34 **2a 57543_06379 (HIP47513): MESMA TRILHA em todos os 6 scans** (ON e OFF), f 1724.970324→1724.970560, deriva +0.126..+0.147, SNR ON 10.4/24.5/16.6, OFF 128/199/144 (mais forte fora!). Regra pre-registrada disparada => MLc8 "reproduzido e explicado por RFI". 57543_10898: so 1 hit snr10 (OFF? pos4=ON, 1724.971124, d=0.084, SNR 12.9) fora da tolerancia de deriva; snr5 mostra continuacao fraca.
+- 16:18:33 13131: hit compativel em OFF1 HIP67120 (1724.971229, d .095, SNR 10.4). 2b 59718: 0 hits snr10; snr5 so ruido (max 7.7). Intermod .0002 ON1/OFF1: indistinguivel do acaso. FCC pdf 403 -> eCFR. Veredito MLc8: REPRODUZIDO + EXPLICADO POR RFI. Convencao: questao em aberto (P4 inconclusivo).
+- 16:18:33 Disco /workspace: livre caiu de ~48 GB p/ 24 GB, mas /workspace/seti so 1.3 GB -> outro agente usando o disco (nao mexi).
+9fbaf56545a7a1aff22f1341b756854f358d39fc8e7f1366b3a79d2b4e62da34  PREREG.md
+- 16:20:58 MLc7: Adendo 4 gravado (sha 9fbaf565...). Iniciando leituras Range: principal (6) + vizinhos (18).
+- 16:25:25 MLc7 principal: ON hits 1487.476704/.476645/.476571, d -0.074/-0.105/-0.116, SNR 141/165/189; OFF3 HIP12038 hit 1487.476531 d -0.147 SNR 12.0 (na trilha extrapolada!). Eventos thr1/2/3: 3 hits/evento. Leituras: principal 298444844 B, vizinhos 901578109 B. Livre 22 GB.
+- 16:26:59 MLc7 2a: 49383 sem trilha; 53771 OFF HIP11124 compat (d -0.116 SNR 92) + OFF HIP11029 perto (d -0.137 SNR 63); 55945 3/3 OFF compat (SNR 43/58/19). Regra disparada => RFI. Injecao -0.10 recuperada (-0.105/-0.105/-0.095). Rotulagens 0/20 (verdadeira tambem 0: OFF3 veta). Livre 14 GB.
+- 16:28:19 MLc7 veredito: REPRODUZIDO + EXPLICADO POR RFI (literal paralelo: nao reproduzido). Intermod 0 matches. Item 7 nao rodado (condicao nao satisfeita).
+- 17:26:37 Adendo 5 (MLc5/MLc4) gravado; PREREG sha 25a87dbfed6ff482d5a67200833431aa23c4d359e8aed24e0b41def98d01f46a. Vizinhos 57517_06643/11190/13252 HEAD 200.
+- 17:31:33 MLc5 leituras: principal 304914908 B, vizinhos 905072126 B; livre 25 GB.
+- 17:34:03 MLc5 principal: ON 1376.984409/.984511/.984613, d +0.116/+0.137/+0.126, SNR 82/50/38; OFF nada na trilha. Portadora estacionaria 1376.953125 (SNR ~33000, todos os arquivos, inclusive vizinhos) = centro de canal grosso (DC spike PFB), nao relacionada. Burst so no ON2 em 1377.04-1377.08 (d ~-0.2). Eventos filtro3 presentes; rotulagens 1/20 (so a verdadeira). Injecao -0.11 recuperada (-0.116/-0.105/-0.105).
+- 17:34:03 MLc5 vizinhos: regra estrita (SNR>=10) NAO disparou. Exploratorio pos-hoc: 3 hits sub-limiar (SNR 6.9-8.3) a <=17 Hz da trilha extrapolada com deriva compativel: 06643 ON3 HIP53985, 11190 ON1 HIP54872, 13252 OFF HIP54217 (1 Hz da trilha). Acaso esperado ~0.001 (4 hits drift-compat em 291 hits snr5).
+- 17:37:39 MLc5 track_stack (exploratorio): 21 arquivos nao-ON; Fisher p=0.019 (vizinhos 0.049; OFFs proprios 0.060); menores p: 12225 OFF HIP54077 0.008, 14269 OFF HIP54217 0.036.
+- 17:39:06 MLc4 principal: ON 1372.984455/.984557/.984662, d +0.116/+0.126/+0.105, SNR 52/29/24; OFF nada. Eventos filtro3 presentes; rotulagens 1/20 (verdadeira). Injecao recuperada (-0.116/-0.105/-0.105). Gemeos com MLc5: df = 3.999954/3.999954/3.999951 MHz (constante a 3 Hz), derivas iguais, razao SNR 1.58/1.73/1.56; ambos tem bursts no ON2 (d ~-0.2).
+- 17:46:04 Pente: leitura 613289215 B. k=+1 (1380.99, janela com RFI forte perto de GPS L3 1381.05; hits ate SNR 16000 em ON1/ON2/OFF1/OFF2): nenhum compativel (+0.12); perto da previsao so hits d -0.18 em OFF1/OFF2 (SNR 740/109). k=-1: nada compativel (nem snr5). Item 7(i) negativo.
+- 17:46:51 Adendo 5b (pente 1 MHz) gravado; PREREG sha 4ebcb888fead4d7b05a48254677a36560e457da712c2f3c7a4510552ce70dc57
+- 17:49:07 **Adendo 5b: PENTE DE 1 MHz CONFIRMADO.** Leitura chunk185 306099629 B. Membro k=2 (1374.984432 MHz) na trilha prevista em TODOS os 6 arquivos: ON SNR 32210/15226/14980, **OFF SNR 1817/2147/1305**, d +0.116..+0.126. k=1 (1375.9844): ON1 18.0, ON2 10.4, ON3 7.5 (sub). k=3 (1373.9844): ON1 11.3. MLc4 (1372.98) e MLc5 (1376.98) sao membros de um pente terrestre em N MHz - 15.6 kHz => RFI.
+- 17:49:43 Vereditos: MLc5 e MLc4 REPRODUZIDO + EXPLICADO POR RFI (pente 1 MHz, membro 1374.98 em OFF). Literal paralelo: nao reproduzido.
+- 17:51:37 Adendo 6 (MLc6) gravado; PREREG sha 1cfee5493eacc6dad92594359ff6d7b858fcc0af0c0ebfa87004ee7d7bcfbb2e
+- 17:57:12 MLc6 leituras: chunk164 303105510 B, chunk165 303578152 B, vizinhos 864711973 B (17 arq.); livre 24 GB.
+- 17:59:41 MLc6 principal: ON 1435.943417/.943582/.943732, d +0.210/+0.200/+0.158, SNR 17/64/68; OFF nada. Evento filtro3; rotulagens 1/20 (verdadeira). Injecao: 1a rodada usou -0.11 por engano (run_signal.sh hardcoded) -> refeita com -0.18 conforme Adendo 6: recuperada -0.179/-0.168/-0.179.
+- 17:59:41 MLc6 vizinhos: 11008 e 17744 sem hits >=10. 15605 (logo depois): 3 OFF com hit >=10 a -88..-210 Hz da trilha (HIP58843 d .147 SNR 17.5; HIP58862 .116 14.4; HIP58864 .095 11.4) — deriva FORA da tolerancia |d-0.210|<=0.05 (d_ref=ON1). Portadora parece continua com deriva decaindo (0.21->0.20->0.16->0.15->0.12->0.10->0.07->0.01, inclusive ON sub-limiar de HIP59816/HIP60759). Regra estrita NAO disparou (por deriva).
+- 18:02:29 MLc6 pente k=+-1,+-2 MHz: nenhum membro compativel (bruto). k=+1 e k=-2 com 0 hits ate snr5 no bruto (borda de canal grosso/bandpass reduz sensibilidade); refeito exploratorio com bandpass achatado: ainda nenhum membro.
+- 18:03:26 MLc6 continuidade (exploratorio, runs/mlc6_continuity.json): 10 hits (3 ON MLc6 + 7 em ON/OFF de HIP59816/58843/58862/58864/60759) encadeados; residuo vs integral trapezoidal das derivas -6..+6 Hz (2 casos 12 e 18 Hz). Mesma portadora com deriva decaindo 0.21->0.01 Hz/s por 1.6 h em 6 alvos. Intermod .0002: 0 casamentos.
+- 18:04:00 MLc6 veredito: mecanico = reproduzido (parcial)/literal nao reproduzido; FINAL aplicado = REPRODUZIDO + EXPLICADO POR RFI (provavel) por 'em duvida, rebaixar'.
+- 18:05:55 Adendo 7 (MLc2, regra de continuidade) gravado; PREREG sha 55cf374e04f9a6dc0255a987a997b8ac0f17ddc46b9dcf9637b8bb129019bd6d
+- 18:13:08 src/continuity_rule.py validado retroativamente em MLc6 (dispara; tambem acha elos sub-limiar SNR 7-9 nos OFF proprios de MLc6) — so validacao de codigo, veredito MLc6 inalterado.
+- 18:13:17 MLc2 leituras: c196 307049688, c197 307450197, c198 307169109, vizinhos 922042887 B; livre 24 GB. Injecao com deriva de FILES.md = -0.44
+- 18:15:04 MLc2 principal: trilha MLc2 em ON2 1347.862006 d+0.429 SNR 30.2, ON3 1347.862311 +0.449 22.0; **ON1 so sub-limiar** 1347.861643 +0.480 SNR 9.4. OFF nada a +-2 kHz. MAS ha um pente local de 27.65 kHz: membros k=-1 (1347.834, SNR ON 27/84/61 e **OFF 10.4/8.0/11.3**) e k=-2 (1347.806, ON 10.6/26/21) com a mesma deriva; k=+2 sub-limiar em OFF2. Evento filtro3 = membro k=-2 (nao MLc2); rotulagens 1/20. Injecao -0.44 (FILES.md) recuperada -0.439/-0.439/-0.449 SNR 28-34.
+- 18:19:50 MLc2 vizinhos: regra 6a (d_ref = ON1 sub-limiar +0.480, declarado) e 6b nao disparam. Pente N MHz: nada (k=+1 em borda → achatado: nada). Intermod .0002 ON1/OFF1 (sha d646a773…, 3e60f10e…): sem portadora perto; teste DF nao comparavel. Continuidade exploratoria no membro k=-1 (1347.834): DISPARA nos OFF proprios; tambem no cadence 76405 com deriva 0.79. eCFR: 1300-1350 radionav aeronautica. Veredito: NAO REPRODUZIDO (ON1 SNR 9.4), contexto RFI provavel. Plots feitos. FIM MLc2 — parar.
+- 18:23:07 MLc1: Adendo 8 escrito antes de ler dados. PREREG sha b19a0901c34b286c1530e084aff69e7db0055b91c853eabf01d7da70c356d5c3
+- 18:25:25 MLc1 leituras c248 300825143 B, c247 299301031 B; injecao com deriva de FILES.md = 1.11
+- 18:43:00 MLc1 principal: ON1 1188.537762 d-1.072 SNR 8.2 (sub), ON2 1188.537036 d-0.893 SNR 10.7, ON3 ausente; OFF nada. Injecao +1.11 (FILES.md) S/N30 recuperada +1.1035 x3; S/N 6.53 nao recuperada nem snr5. Rotulagens 0/20. Item P: 0 portadoras paralelas. Familia d~-0.40 (>=30 linhas, 1188.35-1189.72) so ON1/ON2 — exploratorio. Vizinhos 6a/6b nao disparam. Pente nada (k=+2 achatado: nada). Intermod nada; baseline DF corrigida da acaso (frac 0.54). GNSS/eCFR/GBT: sem identificacao. Veredito NAO REPRODUZIDO. Tabela-resumo dos 8 em RESULTS.md. FIM MLc1 — parar.
