@@ -164,7 +164,7 @@ Nenhum dado espectral de BLC1 foi lido. O Adendo 9e foi acrescentado ao fim do `
 |---|---|---|
 | `PREREG.md` (com 9e) | pré-registro completo, incluindo o Adendo 9e | `40d316565af59945480599b0a8eaf90d76ae77dfa00f9ce5d1cddb1e2096aea7` |
 | `prereg_addenda/ADENDO_9e_BLC1.md` | cópia avulsa do Adendo 9e | `c4bd2358e5bc76eba2a5e3cac743f9839c2ccf311f4f0fdca88683353b351fb6` |
-| `src/blc1_fetch.py` | fase md5 offline (reconciliação), canário (GET inteiro só para o canário GET, teto = tamanho listado), fase 1 e fase 2 atrás do portão AUDITADO, verify (ausência = PARAR), Q1/Q3/Q4/Q5 | `178199f9403ba6791e62326ed20f7120eb3088f93159462c587aade06a7c079c` |
+| `src/blc1_fetch.py` | fase md5 offline (reconciliação), canário só por Range (commit 12: sem GET inteiro; desvio e sha atual no NOTES), fase 1 e fase 2 atrás do portão AUDITADO, verify (ausência = PARAR), Q1/Q3/Q4/Q5 | `178199f9403ba6791e62326ed20f7120eb3088f93159462c587aade06a7c079c` |
 | `src/cse_offcompleteness.py` | CSE do 9d.1, só sintético; obrigatório (testado, sha no NOTES) antes da fase 2 de análise | `aba788dae55225be8bbc8464390daceb8c5fa918df7cc4be8ce978c3d8b654c2` |
 | `src/intermod_pair_fil.py` | `--seed` só aceita 20261209 | `f7c7c7855ce67e4ded296692360f58a796aaf91a41e6ad78aa7c286356587cd8` |
 | `data/blc1/md5test/` | 12 arquivos brutos do teste de md5 da Firefly (o `.writeout` cita a URL http do redirecionamento; zero bytes lidos por http) | ver `SHA256SUMS` |
