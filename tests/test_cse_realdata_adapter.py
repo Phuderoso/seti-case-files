@@ -8,6 +8,7 @@ HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE);
 import cse_realdata_adapter as A
 import cse_offcompleteness as C
 import blc1_fetch as B
+import make_null_offsets as M
 
 SEED = 20261209
 P1 = A.PHASE1_DEFAULT; MR = A.MD5REC_DEFAULT
@@ -28,9 +29,15 @@ def wr(p, data):
     with open(p, 'wb' if isinstance(data, bytes) else 'w', **({} if isinstance(data, bytes) else dict(encoding='utf-8'))) as f: f.write(data)
 
 
-def write_nulls(path, n=400, seed_line=True, bad=None):
+F_INJ = 982.0607070922852          # canal 48 000 da W1 nos 3 ON (fch1/foff/lo do relatorio real da fase 1; o mesmo da auditoria)
+F_BLC1_P2 = 982.00247              # inicio publicado do painel 2 de BLC1 (so metadado, blc1_published.tsv)
+RANGE_LINE = 'FAIXA_SNR_EFETIVO_CSE: min=0.1 max=100'   # so nos NOTES TEMPORARIOS dos testes (dado sintetico); a real e "indeterminado"
+
+
+def write_nulls(path, n=400, seed_line=True, bad=None, force=None):
     rng = np.random.default_rng(SEED + 31)
     ms = np.arange(25, 999); ms = np.concatenate([ms, -ms]); pick = rng.choice(ms, size=n, replace=False)
+    if force is not None and force not in pick: pick[0] = force
     offs = ['%r' % (int(m) * 80.1) for m in pick]
     if bad: offs[0] = bad
     with open(path, 'w', encoding='utf-8') as f:
@@ -45,6 +52,7 @@ def register(root, extra=()):
     for rel in COPY[1:] + [NULLS] + list(extra):
         lines.append('%s %s' % (rel, sha(os.path.join(root, rel))))
     lines.append('src/cse_realdata_adapter.py %s' % sha(A.__file__))
+    lines.append(RANGE_LINE)
     wr(os.path.join(root, 'NOTES.md'), '\n'.join(lines) + '\n')
 
 
@@ -94,11 +102,22 @@ class TAdapter(unittest.TestCase):
     def args(self, out, *extra):
         return ['--root', self.root, '--rawdir', self.raw, '--logdir', self.logs, '--null-offsets', NULLS, '--outdir', out] + list(extra)
 
-    def quiet(self, argv):
-        e = io.StringIO()
-        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(e):
+    def quiet(self, argv, want_stdout=False):
+        e = io.StringIO(); o = io.StringIO()
+        with contextlib.redirect_stdout(o), contextlib.redirect_stderr(e):
             rc = A.main(argv)
-        return rc, e.getvalue()
+        return (rc, e.getvalue(), o.getvalue()) if want_stdout else (rc, e.getvalue())
+
+    def _raw_with(self, tag, value, stem_idx=0, i=5, ch=1000):
+        """copia das fatias com um valor (NaN/Inf) plantado e o log da fase 2 coerente (sha recalculado): so a N-4 pode parar."""
+        raw = os.path.join(self.tmp, 'raw_' + tag); logs = os.path.join(self.tmp, 'logs_' + tag)
+        shutil.copytree(self.raw, raw); shutil.copytree(self.logs, logs)
+        stem = self.stems[stem_idx]; rel = '%s/W1/int_%04d.bin' % (stem, i)
+        a = np.fromfile(os.path.join(raw, rel), dtype='<f4'); a[ch] = value; b = a.astype('<f4').tobytes(); wr(os.path.join(raw, rel), b)
+        lp = os.path.join(logs, 'raw_buffers_blc1_%s.sha256' % stem)
+        wr(lp, ''.join(('%s  %s%s' % (hashlib.sha256(b).hexdigest(), rel, l.split(rel, 1)[1])) if (' %s ' % rel) in l else l
+                       for l in rd(lp).splitlines(True)))
+        return raw, logs
 
     # --- constantes e reuso do CSE sintetico
     def test_reuses_cse_constants_unchanged(self):
@@ -186,8 +205,125 @@ class TAdapter(unittest.TestCase):
     def test_false_alarm_count(self):
         f0, d = 982.06, 0.0307
         hits = [dict(drift=d, snr=6.0, freq_MHz=f0 + 8010e-6, index=0), dict(drift=d, snr=4.0, freq_MHz=f0 + 16020e-6, index=0)]
-        r = A.false_alarms(hits, f0, d, [8010.0, 16020.0, -2002.5, 79939.8], (f0 - 0.2, f0 + 0.07))
-        self.assertEqual(r, dict(null_evaluable=3, null_matches=1, null_out_of_window_indeterminado=1))
+        r = A.false_alarms(hits, f0, d, [8010.0, 16020.0, -2002.5, 79939.8], (f0 - 0.2, f0 + 0.07), [])
+        self.assertEqual(r, dict(null_evaluable=3, null_matches=1, null_out_of_window_indeterminado=1, null_masked_indeterminado=0))
+
+    # --- commit 9, N-1: trilha de BLC1 e da injecao mascaradas nos nulos
+    def test_n1_blc1_track_and_mask(self):
+        ons, _ = A.plan_cases(B.read_tsv(os.path.join(ROOT, 'data', 'blc1', 'blc1_fetch_plan.tsv')))
+        lo, hi = A.blc1_track_MHz(os.path.join(ROOT, 'data', 'blc1', 'blc1_published.tsv'), ons)
+        # numeros fixos, feitos a mao dos paineis 1-3: 982.00241 - 0.0312*900 Hz; 982.00257 + 0.0305*107*16.777216 Hz
+        self.assertAlmostEqual(lo, 982.00241 - 28.08e-6, places=9); self.assertAlmostEqual(hi, 982.00257 + 54.7488e-6, places=8)
+        d = 0.0306666667
+        masks = A.mask_intervals(F_INJ, d, (lo, hi))
+        flagged = sorted(int(round(o / 80.1)) for o, _ in A.masked_nulls([m * 80.1 for m in range(-998, 999) if abs(m) >= 25], F_INJ, masks))
+        self.assertEqual(flagged, [-729, -728, -727, -726, -725, -724])                 # o candidato fica em m ~ -727 (auditoria N-1)
+        self.assertEqual(A._masked_by(F_INJ + 50e-6, masks), ['injecao'])                # a propria trilha injetada (+-100 Hz)
+        self.assertEqual(A._masked_by(F_INJ + 120e-6, masks), [])
+
+    def test_n1_blc1_only_hit_gives_zero_false_alarms(self):
+        """controle da auditoria (plant_c): BLC1 plantado como UNICO hit, offsets com m = -727; antes do commit 9 dava 2 falsos alarmes."""
+        p = os.path.join(self.tmp, 'nulls_727.tsv'); write_nulls(p, force=-727)
+        offs = A.load_null_offsets(p); self.assertIn(-727 * 80.1, offs)
+        ons, _ = A.plan_cases(B.read_tsv(os.path.join(ROOT, 'data', 'blc1', 'blc1_fetch_plan.tsv')))
+        track = A.blc1_track_MHz(os.path.join(ROOT, 'data', 'blc1', 'blc1_published.tsv'), ons)
+        d, _ = C.read_drift(os.path.join(ROOT, 'data', 'blc1', 'blc1_published.tsv'))
+        hits = [dict(drift=0.0303, snr=7.0, freq_MHz=F_BLC1_P2, index=0)]
+        r = A.false_alarms(hits, F_INJ, d, offs, (F_INJ - 0.183, F_INJ + 0.06689), A.mask_intervals(F_INJ, d, track))
+        self.assertEqual(r['null_matches'], 0)
+        self.assertGreaterEqual(r['null_masked_indeterminado'], 1)
+        self.assertEqual(r['null_evaluable'] + r['null_masked_indeterminado'] + r['null_out_of_window_indeterminado'], 400)
+
+    def test_n1_validation_flags_masked_offset(self):
+        p = os.path.join(self.root, 'data', 'blc1', 'nulls_727.tsv'); write_nulls(p, force=-727)
+        notes = os.path.join(self.root, 'NOTES.md'); keep = rd(notes)
+        try:
+            wr(notes, keep + 'data/blc1/nulls_727.tsv %s\n' % sha(p))
+            argv = ['--root', self.root, '--rawdir', self.raw, '--logdir', self.logs, '--null-offsets', 'data/blc1/nulls_727.tsv',
+                    '--outdir', os.path.join(self.tmp, 'out_flag'), '--dry-run']
+            with registered_turbo(): rc, err, out = self.quiet(argv, want_stdout=True)
+        finally:
+            wr(notes, keep); os.remove(p)
+        self.assertEqual(rc, 0, err)
+        self.assertIn('AVISO (N-1)', out); self.assertIn('m=-727, blc1_publicado', out)
+
+    # --- commit 9, N-2: faixa do S/N efetivo registrada antes da rodada real; sigma robusto
+    def test_n2_real_run_refused_without_range(self):
+        notes = os.path.join(self.root, 'NOTES.md'); keep = rd(notes)
+        out = os.path.join(self.tmp, 'out_norange')
+        try:
+            wr(notes, keep.replace(RANGE_LINE + '\n', ''))
+            with registered_turbo(): rc, err = self.quiet(self.args(out))
+            self.assertEqual(rc, 3); self.assertIn('FAIXA_SNR_EFETIVO_CSE', err); self.assertIn('indeterminado', err)
+            self.assertFalse(os.path.exists(out))
+            with registered_turbo(): rc, err, so = self.quiet(self.args(out, '--dry-run'), want_stdout=True)
+            self.assertEqual(rc, 0, err); self.assertIn('seria RECUSADA', so)
+            for bad in ('FAIXA_SNR_EFETIVO_CSE: min=5 max=4', 'FAIXA_SNR_EFETIVO_CSE: entre 4 e 5'):
+                wr(notes, keep + bad + '\n')
+                with self.assertRaises(B.Parar): A.snr_range(self.root)
+            wr(notes, keep + RANGE_LINE + '\n')                                           # duas linhas = ambiguo
+            with self.assertRaises(B.Parar): A.snr_range(self.root)
+            wr(notes, keep.replace(RANGE_LINE + '\n', '') + '- texto citando `FAIXA_SNR_EFETIVO_CSE: min=1 max=2` no meio da linha\n')
+            self.assertIsNone(A.snr_range(self.root))                                     # so vale no inicio da linha
+        finally:
+            wr(notes, keep)
+        self.assertEqual(A.snr_range(self.root), (0.1, 100.0))
+
+    def test_n2_robust_sigma_fixed_numbers(self):
+        rng = np.random.default_rng(SEED + 900)
+        x = np.arange(A.NWIN) / A.NWIN
+        d = rng.normal(10.0, 1.0, (C.N_SLICE, A.NWIN))
+        self.assertAlmostEqual(A.robust_sigma(d), 1.0, delta=0.02)                       # ruido branco de desvio 1
+        shape = 0.5 * np.sin(2 * np.pi * 1.5 * x) + 0.3 * (x - 0.5) * 2                   # forma de banda da auditoria (plant_b)
+        self.assertAlmostEqual(A.robust_sigma(d + shape[None, :]), 1.0, delta=0.02)       # a forma nao entra no sigma robusto
+        self.assertAlmostEqual(A.robust_sigma(3.0 * d), 3.0, delta=0.06)
+
+    # --- commit 9, N-4: NaN/Inf => PARAR, nunca "nao recuperada"
+    def test_n4_nan_inf_stop(self):
+        for tag, v in (('nan', np.nan), ('inf', np.inf)):
+            raw, logs = self._raw_with(tag, v)
+            with self.assertRaises(B.Parar) as cm:
+                A.validate_inputs(self.root, raw, logs, os.path.join(self.root, P1), os.path.join(self.root, MR))
+            self.assertIn('NaN/Inf', str(cm.exception))
+            out = os.path.join(self.tmp, 'out_' + tag)
+            argv = ['--root', self.root, '--rawdir', raw, '--logdir', logs, '--null-offsets', NULLS, '--outdir', out]
+            with registered_turbo(): rc, err = self.quiet(argv)
+            self.assertEqual(rc, 3); self.assertIn('N-4', err); self.assertFalse(os.path.exists(os.path.join(out, A.OUT_JSON)))
+            shutil.rmtree(raw); shutil.rmtree(logs)
+        # inject_case direto (sem passar pela validacao): a fatia com NaN tambem PARA
+        raw, logs = self._raw_with('nan2', np.nan)
+        info, _ = A.validate_inputs(self.root, self.raw, self.logs, os.path.join(self.root, P1), os.path.join(self.root, MR))
+        on = dict(info[1]); on['ints'] = {i: os.path.join(raw, os.path.relpath(p, self.raw)) for i, p in info[1]['ints'].items()}
+        with self.assertRaises(B.Parar):
+            A.inject_case(os.path.join(self.tmp, 'nan_case.fil'), on, 0, 17, 0.0306666667)
+        shutil.rmtree(raw); shutil.rmtree(logs)
+
+    # --- commit 9, N-6: controle positivo (injecao forte tem de ser recuperada)
+    def test_positive_control_strong_injection_recovered(self):
+        info, cases = A.validate_inputs(self.root, self.raw, self.logs, os.path.join(self.root, P1), os.path.join(self.root, MR))
+        d, _ = C.read_drift(os.path.join(self.root, 'data', 'blc1', 'blc1_published.tsv'))
+        work = tempfile.mkdtemp(prefix='poscontrol_', dir=self.tmp); old = C.SNR_PANEL
+        try:
+            C.SNR_PANEL = 40.0                                                            # o "x40" da auditoria: S/N efetivo ~20
+            for on, k, i0, i1 in cases[:3]:
+                p = os.path.join(work, 'pc_%d_%d.fil' % (on, k))
+                meta = A.inject_case(p, info[on], i0, i1, d)
+                self.assertAlmostEqual(meta['snr_eff_turbo_stats'], 20.47, delta=1.5)    # numero da auditoria (plant_b, plano x40)
+                ok, best = C.evaluate(C.read_hits(C.run_turbo(p, work)), meta['f_inj_start_MHz'], d)
+                self.assertTrue(ok, 'controle positivo nao recuperado: %r' % (best,))
+        finally:
+            C.SNR_PANEL = old; shutil.rmtree(work, ignore_errors=True)
+
+    # --- commit 9, N-5: gerador deterministico dos 400 offsets (o arquivo real NAO e gerado aqui)
+    def test_make_null_offsets_deterministic(self):
+        ms = M.draw(); M.check(ms)
+        self.assertEqual(ms, M.draw()); self.assertEqual(M.SEED, 20261209 + 31)
+        self.assertEqual((min(abs(m) for m in ms) >= 25, max(abs(m) for m in ms) <= 998, len(set(ms))), (True, True, 400))
+        self.assertEqual(M.render(ms), M.render(M.draw()))                              # sem sha fixado aqui: o arquivo real so e registrado no NOTES antes da rodada
+        p = os.path.join(self.tmp, 'gen_nulls.tsv')
+        with contextlib.redirect_stdout(io.StringIO()): self.assertEqual(M.main(['--out', p]), 0)
+        self.assertEqual(sorted(A.load_null_offsets(p)), sorted(m * 80.1 for m in ms))
+        with contextlib.redirect_stderr(io.StringIO()): self.assertEqual(M.main(['--out', p]), 3)    # nao sobrescreve
 
     # --- rede e dry-run
     def test_no_network_guard(self):
@@ -235,8 +371,13 @@ class TAdapter(unittest.TestCase):
         for c in r['cases']:
             self.assertEqual(c['injected_channels_first_row'], [48000])
             self.assertEqual(c['injected_channels_last_row'], [48002])                    # foff > 0, deriva +0,0307 Hz/s
-            self.assertAlmostEqual(c['amplitude_per_integration'], 10.2 * c['sigma_setigen'] / 107 ** 0.5, places=6)
-            self.assertEqual(c['null_evaluable'] + c['null_out_of_window_indeterminado'], 400)
+            # N-6: numeros fixos independentes (nao a formula do codigo): 10,2/sqrt(107) = 0,98607122; ruido N(10,1) da auditoria
+            self.assertAlmostEqual(c['amplitude_per_integration'] / c['sigma_setigen'], 0.98607122, places=7)
+            self.assertAlmostEqual(c['sigma_setigen'], 0.985, delta=0.02)                 # plant_b, "plano": 0,985
+            self.assertAlmostEqual(c['sigma_robusto_mad'], 1.0, delta=0.03)               # plant_b, "plano": 1,001
+            self.assertAlmostEqual(c['snr_eff_turbo_stats'], 5.22, delta=0.35)            # plant_b, "plano": 5,22 (N-3)
+            self.assertIn('snr_turbo_hit', c); self.assertIn(c['snr_eff_in_range'], (True, False))
+            self.assertEqual(c['null_evaluable'] + c['null_out_of_window_indeterminado'] + c['null_masked_indeterminado'], 400)
         txt = rd(os.path.join(outs[0], A.OUT_JSON))
         self.assertNotIn(self.tmp, txt)                                                   # sem caminho absoluto
         self.assertNotIn('sinal de interesse', txt.lower())

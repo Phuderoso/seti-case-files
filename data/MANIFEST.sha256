@@ -839,3 +839,7 @@ ea02b2908546645d59581c827908b1fd3bfc0d92f8462232c320bad4ff1655bd  tests/test_blc
 7f222ded093d0a8e45ca3f9831944ee2771c7a21332a2abe1032baf9fbbc2833  src/cse_realdata_adapter.py  # commit 8: adaptador do CSE para dado real (9e.10), registrado antes de qualquer byte espectral
 59b73677f7f9a1086efd045a9e486a263de83fb75be533802072aefa904036ec  tests/test_cse_realdata_adapter.py  # commit 8: 13 testes sinteticos (setigen), sem rede
 9cd4f22009560372d5496e9ded052677b21210aa28fe345729e890294b922fad  NOTES.md  # commit 8: secao Commit 8 (adaptador do CSE para dado real, 9e.10)
+5bec605e8e5c99fce145cf27c42f13e37fff3f93b530449293172de9f36bc46e  src/cse_realdata_adapter.py  # commit 9: N-1 mascara nos nulos, N-2 sigma robusto/S-N efetivo e portao da faixa, N-4 NaN/Inf => PARAR (auditoria da Kryptos)
+472cd5d805d6235cbde1fa2d9d818cfb4c5161e019501a3950d6d4928d08358b  tests/test_cse_realdata_adapter.py  # commit 9: 21 testes sinteticos (controle positivo, NaN/Inf, N-1, faixa de S/N), sem rede
+04859d3cfea7fdc3d3e2d46a4dfd89139dcc3a66f52227033d2808902ab9145c  src/make_null_offsets.py  # commit 9: gerador deterministico dos 400 offsets do 6.C1-b (seed 20261240); arquivo real NAO gerado
+32cb945f45e6bf3cae7385833b2a55cad09e9f3a597afc2d52366a2ce67048f7  NOTES.md  # commit 9: secao Commit 9 (notas N-1 a N-7 da auditoria da Kryptos ao commit 8)
