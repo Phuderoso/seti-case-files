@@ -1,0 +1,141 @@
+# CI de reproducao de seti-case-files. SOMENTE LEITURA: nunca publica, nunca faz deploy, nunca escreve no repositorio.
+# Modelado no workflow `repro` do kryptos-case-files (mesmos gatilhos, permissions: contents: read, actions fixadas por SHA).
+# A publicacao continua sendo feita pela Firefly (git am + gitleaks, sem force), fora daqui.
+#
+# O que faz:
+#   1. integridade: `sha256sum -c SHA256SUMS`, SHA256SUMS cobre exatamente os arquivos rastreados, e os arquivos CRLF de
+#      data/blc1/md5test/ sobrevivem ao checkout (conferido por `git ls-files --eol` e pelo proprio sha256sum).
+#   2. testes: instala requirements.lock (Python 3.13, como o ambiente de referencia), aplica o patch de 1 linha do
+#      turbo-seti 2.3.2 REGISTRADO pela SETI (Adendo 1b: so a mensagem de log; mantem `%i` e converte o ndarray com
+#      `int(...ravel()[0]...)`; find_doppler.py passa de 5589bfa9... para 6af918f3..., os dois shas registrados em
+#      /workspace/seti/data/turboseti_patch.txt da SETI) e roda as tres suites em tests/.
+#
+# NAO baixa NENHUM dado do BLC1 nem consulta o servidor do Archive: o unico acesso de rede e o `pip install` do
+# requirements.lock (PyPI) e o servidor http local em 127.0.0.1 que tests/test_blc1_fetch.py abre sozinho.
+name: repro
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: repro-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  integrity:
+    name: integridade (SHA256SUMS, CRLF)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # actions/checkout v4.4.0
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: sha256sum -c SHA256SUMS
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/sha256-check.log"
+          sha256sum -c SHA256SUMS > "$log" || { grep -v ': OK$' "$log"; echo "sha256sum -c FALHOU"; exit 1; }
+          n_ok=$(grep -c ': OK$' "$log")
+          n_all=$(wc -l < SHA256SUMS)
+          echo "sha256sum -c: $n_ok OK de $n_all linhas"
+          [ "$n_ok" -eq "$n_all" ]
+      - name: SHA256SUMS cobre exatamente os arquivos rastreados (menos ele mesmo)
+        run: |
+          set -euo pipefail
+          diff <(git ls-files | grep -vx 'SHA256SUMS' | LC_ALL=C sort) <(awk '{print $2}' SHA256SUMS | LC_ALL=C sort)
+          echo "SHA256SUMS lista $(wc -l < SHA256SUMS) arquivos = git ls-files menos SHA256SUMS"
+      - name: Os arquivos CRLF de data/blc1/md5test/ sobrevivem ao checkout
+        run: |
+          set -euo pipefail
+          git ls-files --eol data/blc1/md5test | tee "$RUNNER_TEMP/eol.log"
+          # (a) o que esta no indice e o que esta na arvore de trabalho tem de ser igual: nenhuma conversao no checkout
+          awk '{ i=$1; w=$2; sub(/^i\//,"",i); sub(/^w\//,"",w); if (i != w) { print "diverge: " $0; bad=1 } } END { exit bad }' "$RUNNER_TEMP/eol.log"
+          # (b) os tres arquivos de cabecalho HTTP continuam CRLF
+          for f in data/blc1/md5test/headers.txt data/blc1/md5test/q_700_725.headers data/blc1/md5test/q_845_870.headers; do
+            grep -q "^i/crlf  w/crlf" <(git ls-files --eol "$f") || { echo "CRLF perdido em $f"; exit 1; }
+            grep -q $'\r$' "$f" || { echo "sem CR no fim das linhas de $f"; exit 1; }
+          done
+          echo "CRLF intacto nos 3 arquivos de cabecalho"
+      - name: A arvore continua limpa (nenhuma conversao automatica)
+        run: |
+          set -euo pipefail
+          test -z "$(git status --porcelain)" || { git status --short; git diff --stat; exit 1; }
+
+  tests:
+    name: testes (37 / 6 / 8)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # Minimos esperados (conferidos localmente em 2026-12-09, commit 5 92d24752: 37 / 6 / 8, sem pulados). Se um commit futuro
+      # ACRESCENTAR testes, nada quebra; se testes sumirem ou forem pulados em silencio, o job falha.
+      MIN_BLC1_FETCH: "37"
+      MIN_CSE: "6"
+      MIN_INTERMOD: "8"
+    steps:
+      # actions/checkout v4.4.0
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      # actions/setup-python v5.6.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          # Serie de referencia do repositorio (README, passo 1: Python 3.13; requirements.lock).
+          python-version: "3.13"
+      - name: Dependencias (requirements.lock)
+        run: |
+          set -euo pipefail
+          python -m pip install --disable-pip-version-check -r requirements.lock
+      - name: Patch de 1 linha do turbo-seti 2.3.2 REGISTRADO pela SETI (Adendo 1b; so a mensagem de log, nenhum calculo)
+        env:
+          # Diff verbatim do patch registrado pela SETI (original -> find_doppler.py do venv de referencia dela).
+          # Vai por variavel de ambiente para que a indentacao do YAML nao mexa nos espacos das linhas de contexto do diff.
+          TURBOSETI_REGISTERED_DIFF: |
+            --- a/find_doppler.py
+            +++ b/find_doppler.py
+            @@ -530,7 +530,7 @@
+                              logwriter=logwriter, filewriter=filewriter, obs_info=fd.obs_info)
+             
+                 logger.debug("Total number of candidates for coarse channel " +
+            -                str(datah5_obj.header['cchan_id']) + " is: %i" % max_val.total_n_hits)
+            +                str(datah5_obj.header['cchan_id']) + " is: %i" % int(max_val.total_n_hits.ravel()[0] if hasattr(max_val.total_n_hits,"ravel") else max_val.total_n_hits))
+                 filewriter.close()
+                 logwriter.close()
+             
+        run: |
+          set -euo pipefail
+          f=$(python -c "import turbo_seti.find_doppler.find_doppler as m; print(m.__file__)")
+          # shas registrados pela SETI em /workspace/seti/data/turboseti_patch.txt: 1a linha = ORIGINAL do wheel, 2a = com o patch registrado
+          orig=5589bfa96ea2294ffa6abdf0b72780af4fd8580dd2a9eda81ffe76dd1bc6a0ea
+          patched=6af918f33c0cbd9a1e9f4a55fa565e1fe306139855fb237bf25bcc744a5f2c07
+          got=$(sha256sum "$f" | cut -d' ' -f1)
+          [ "$got" = "$orig" ] || { echo "find_doppler.py original diferente do registrado ($got)"; exit 1; }
+          printf '%s\n' "$TURBOSETI_REGISTERED_DIFF" > "$RUNNER_TEMP/turboseti_registered.diff"
+          patch --no-backup-if-mismatch -d "$(dirname "$f")" find_doppler.py < "$RUNNER_TEMP/turboseti_registered.diff"
+          [ "$(sha256sum "$f" | cut -d' ' -f1)" = "$patched" ] || { echo "resultado do patch diferente do registrado ($(sha256sum "$f" | cut -d' ' -f1))"; exit 1; }
+          echo "patched $f -> $patched"
+      - name: Suites de tests/ (dados sinteticos; nenhum dado de BLC1)
+        run: |
+          set -euo pipefail
+          run_suite() {   # run_suite <arquivo sem .py> <minimo de testes>
+            local name="$1" min="$2" log="$RUNNER_TEMP/$1.log"
+            # `python tests/x.py` e nao `-m unittest tests.x`: o wheel de alguma dependencia instala um pacote `tests` que esconderia o diretorio tests/.
+            if ! python "tests/$name.py" > "$log" 2>&1; then tail -n 60 "$log"; echo "FALHOU: $name"; exit 1; fi
+            local n; n=$(sed -n 's/^Ran \([0-9][0-9]*\) tests\? in .*/\1/p' "$log" | tail -n 1)
+            local last; last=$(grep -E '^(OK|FAILED)' "$log" | tail -n 1)   # resumo do unittest (avisos do Python podem vir depois dele)
+            echo "$name: Ran ${n:-?} tests; resultado: $last"
+            [ "$last" = "OK" ] || { tail -n 30 "$log"; echo "pulados ou nao-OK em $name"; exit 1; }
+            [ "${n:-0}" -ge "$min" ] || { echo "$name: esperado >= $min testes, rodaram ${n:-0}"; exit 1; }
+          }
+          run_suite test_blc1_fetch "$MIN_BLC1_FETCH"
+          run_suite test_cse_offcompleteness "$MIN_CSE"
+          run_suite test_intermod_pair_fil "$MIN_INTERMOD"
+      - name: Os testes nao sujaram a arvore
+        run: |
+          set -euo pipefail
+          test -z "$(git status --porcelain)" || { git status --short; exit 1; }

@@ -1,0 +1,5 @@
+# Checkout byte a byte, em qualquer sistema: SHA256SUMS cobre todos os arquivos do repositorio, entao nenhuma
+# conversao de fim de linha (core.autocrlf, Windows) pode tocar neles. Isto vale sobretudo para os cabecalhos HTTP
+# brutos em data/blc1/md5test/ (*.headers e headers.txt estao gravados com CRLF e assim devem ficar).
+# `-text` so desliga a conversao; nao altera nenhum blob ja gravado (conferido com `git add --renormalize .`).
+* -text
